@@ -1,2 +1,4 @@
 # Installation validation
 Customer setup source uses reviewed candidate hash inventory, exact package and UDT CCX gates, separate UAC/Adobe confirmation, repair/rollback. Existing installed effect preserved. No actual installer package asserted without valid UDT artifact and relevant build tools. Windows SDK toolchain verified in an isolated checkout; no global installations, existing project changes, certificates purchased, or release publication.
+
+Actual MSVC setup compile-only initially failed with WinTrust HWND/HANDLE type mismatch, corrected explicit HWND cast and compile-only object subsequently passed. PowerShell AST parsed successfully. No Setup EXE or commercial installation fabricated. Actual owner-approved AEX atomic temporary swap and automatic exact-original restoration verified; this is not a customer installer acceptance.

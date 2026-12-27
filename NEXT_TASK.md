@@ -1,7 +1,7 @@
-# Next work
+# Next actionable work after this checkpoint
 
-1. Integrate advanced curve/native baking, main panel, licensing, rendering, distribution and QA workstreams; maintain parameter IDs, existing preset data, source/host truth.
-2. Verify real sequence preview freshness and memory bounds.
-3. Rebuild exact integrated Windows candidate in isolated checkout; verify output architecture and entry point, hashes, unsupported-gate handling.
-4. Attempt real Adobe validation only in a disposable project and with non-destructive installation path; do not claim current installed binary is candidate. Host 26.0.2, panel compatibility and existing effect conflict must be resolved explicitly.
-5. Maintain full documentation and source recovery bundle. No push, deployment, purchases or signing secrets.
+1. Real host validation: when the owner can approve the Premiere launch card promptly, arrange reversible candidate-only swap with protected backup and longer bounded launch window; open only disposable fixture project, apply new effect, verify play/scrub/undo/save/reopen and direct export. Restore original exact installed AEX. Full supported panel needs Premiere 26.3 and UDT-produced CCX; AME export requires AME. Do not repeat timed-out launch without resolving authorization.
+2. Build actual licensed Windows Hybrid addon and activation EXE with official SDK, compatible OpenSSL x64, owner-provided public pin and supported service origin; then UDT-package exact signed candidate, validate via release.py and customer setup.
+3. Use official Premiere GPU extension SDK/CUDA or Metal hardware to implement native GPU-resident paths rather than labeling standalone OpenCL host-resident; benchmark both actual Adobe playback/export pathways.
+4. Further feature engineering not completed: arbitrary native AEX independent timing and multisegment curve save/reopen (append-only schema design), safe existing animated-key adaptation and host motion path/retime/nesting validation, source-time upstream-effect checkout, corrected versioned softness migration, advanced 3D perspective/squircle/continuous motion, 150-preset expansion only after real acceptance. Do not overstate current native-keyframe scope.
+5. No GitHub push, remote changes, purchase, sign/deploy or release without new authorization. Current local source and actual artifact receipts retained.
