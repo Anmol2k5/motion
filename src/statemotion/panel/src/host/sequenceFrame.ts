@@ -1,4 +1,5 @@
 import type {premierepro} from '@adobe/premierepro';
+import {sequenceIdentity} from './sequenceIdentity.ts';
 
 type Runtime=Pick<premierepro,'Project'|'Exporter'>;
 interface Folder {
@@ -6,21 +7,16 @@ interface Folder {
  getEntry(name:string):Promise<{read(options:{format:unknown}):Promise<ArrayBuffer>;delete():Promise<void>}>;
 }
 interface Storage {localFileSystem:{getTemporaryFolder():Promise<Folder>};formats:{binary:unknown}}
-export interface SequenceFrame {key:string;url:string;sampleSeconds?:number}
+export interface SequenceFrame {key:string;url:string;sampleSeconds?:number;sequenceId?:string}
 export class SequenceFrameChanged extends Error {
  constructor(){super('Active project or sequence changed during frame capture');this.name='SequenceFrameChanged';}
 }
 const MAX_JPEG_BYTES=4*1024*1024;
-function stableId(value:unknown):string{
- const id=String(value??'');
- if(!id||id==='[object Object]'||id==='undefined')throw Error('Frame source identity unavailable');
- return id;
-}
 async function activeSequence(runtime:Runtime){
  const project=await runtime.Project.getActiveProject();
  const sequence=await project?.getActiveSequence();
  if(!project||!sequence)throw Error('Active sequence unavailable');
- return {sequence,id:JSON.stringify([stableId(project.guid),stableId(sequence.guid)])};
+ return {sequence,id:sequenceIdentity(project,sequence)};
 }
 
 // Avoid browser-only Blob URLs in UXP. Encode the small JPEG in memory so the
@@ -63,7 +59,7 @@ export async function sequenceFrame(previous?:string,
   // Never present pixels from a previous selection/project as the current
   // sequence. The sampled playhead may legitimately advance during playback.
   if((await activeSequence(runtime)).id!==id)throw new SequenceFrameChanged();
-  return {key,url:jpegUrl(new Uint8Array(buffer)),sampleSeconds:Number.isFinite(time.seconds)?time.seconds:undefined};
+  return {key,sequenceId:id,url:jpegUrl(new Uint8Array(buffer)),sampleSeconds:Number.isFinite(time.seconds)?time.seconds:undefined};
  }finally{
   try{await (await file()).delete();}catch{/* UXP also clears the temporary folder on exit. */}
  }

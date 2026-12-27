@@ -65,8 +65,11 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
    if(!document.hidden){
     const frame=await capture(Date.now()-lastRead<2000?lastKey:undefined);
     if(nav&&request===revision&&active&&!dragging){
-      try{const state=await nav.read();if(request===revision&&active)showRange(state);}
-      catch{if(request===revision&&active)unavailableSeek();}
+      try{const state=await nav.read();if(request===revision&&active){
+       if(frame?.sequenceId&&frame.sequenceId!==state.sequenceId)throw new SequenceFrameChanged();
+       showRange(state);
+      }}
+      catch(error){if(error instanceof SequenceFrameChanged)throw error;if(request===revision&&active)unavailableSeek();}
     }
     if(frame&&request===revision&&active){
      lastKey=frame.key;lastRead=Date.now();
