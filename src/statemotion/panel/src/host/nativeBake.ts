@@ -25,7 +25,8 @@ export interface BakeReview {
   readonly totalKeys:number;
   readonly explanation:string;
 }
-interface Job {param:Parameter;component:Component;index:number;base:BakeValue;plan:BakePropertyPlan;prepared?:Keyframe[]}
+export interface BakeReceipt {readonly label:string;readonly properties:readonly BakeProperty[];readonly clips:number}
+interface Job {param:Parameter;component:Component;index:number;base:BakeValue;plan:BakePropertyPlan;prepared?:Keyframe[];observed?:Map<string,BakeValue>}
 interface Clip {item:VideoItem;name:string;range:BakeRange;start:string;end:string;chain:Chain;components:Component[];jobs:Job[]}
 interface ReviewRecord {project:Project;sequence:Sequence;request:NativeBakeRequest;clips:Clip[];used:boolean}
 function check(condition:unknown,message:string):asserts condition{if(!condition)throw Error(message)}
@@ -54,6 +55,7 @@ export function createNativeBakeAdapter(runtime?:Runtime){
   const host=runtime??(globalThis as {require?:(name:string)=>unknown}).require?.('premierepro') as Runtime|undefined;
   if(!host?.Project?.getActiveProject||!host.TickTime?.createWithTicks||!host.PointF||!host.ClipProjectItem?.cast||!Number.isInteger(host.Keyframe?.INTERPOLATION_MODE_LINEAR))return undefined;
   const reviews=new WeakMap<BakeReview,ReviewRecord>();
+  const receipts=new WeakMap<BakeReceipt,ReviewRecord>();
   let busy=false;
   async function snapshot(request:NativeBakeRequest):Promise<ReviewRecord>{
     const p=await host!.Project.getActiveProject(),seq=await p?.getActiveSequence();
@@ -129,7 +131,7 @@ export function createNativeBakeAdapter(runtime?:Runtime){
       }
     }
   }
-  async function verify(r:ReviewRecord){
+  async function verify(r:ReviewRecord,recordProof=false){
     for(const c of r.clips)for(const j of c.jobs){
       check(j.param.isTimeVarying(),'Premiere did not enable '+j.plan.property+' keyframes');
       const actual=j.param.getKeyframeListAsTickTimes().map(t=>t.ticks),expected=j.plan.keys.map(k=>k.timeTicks);
@@ -138,6 +140,10 @@ export function createNativeBakeAdapter(runtime?:Runtime){
         const at=host!.TickTime.createWithTicks(k.timeTicks);
         check(sameBakeValue(rawValue(await j.param.getValueAtTime(at),j.plan.property),k.value),'Written keyframe value was not verified for '+j.plan.property);
         const key=j.param.getKeyframePtr(at);
+        const observed=rawValue(key.value,j.plan.property);
+        check(sameBakeValue(observed,k.value),'Keyframe payload was not verified');
+        if(recordProof){(j.observed??=new Map()).set(k.timeTicks,observed)}
+        else if(j.observed)check(JSON.stringify(j.observed.get(k.timeTicks))===JSON.stringify(observed),'Owned keyframe value changed after bake');
         check(await key.getTemporalInterpolationMode()===host!.Keyframe.INTERPOLATION_MODE_LINEAR,'Written interpolation was not verified');
       }
     }
@@ -174,9 +180,69 @@ export function createNativeBakeAdapter(runtime?:Runtime){
           },'StateMotion native keyframe bake');
         });
         check(lockEntered&&committed,'Premiere refused bake transaction');
-        await verify(record);return {verified:true as const,count:record.clips.reduce((n,c)=>n+c.jobs.reduce((m,j)=>m+j.plan.keys.length,0),0)};
+        await verify(record,true);
+        const receipt:BakeReceipt={label:record.request.preset.name,properties:[...record.request.properties],clips:record.clips.length};
+        receipts.set(receipt,record);
+        return {verified:true as const,count:record.clips.reduce((n,c)=>n+c.jobs.reduce((m,j)=>m+j.plan.keys.length,0),0),receipt};
       }catch(e){
         if(transactionAttempted)throw Error((e instanceof Error?e.message:String(e))+'. Do not retry blindly: inspect Effect Controls and Undo the StateMotion transaction if it was applied.');
+        throw e;
+      }finally{busy=false}
+    },
+    // Restore only keys this adapter created and independently verified.
+    // Reject if *any* owned property has been manually edited meanwhile.
+    // No silent rollback or deletion of unrelated keyframes.
+    async restore(receipt:BakeReceipt,properties:BakeProperty[],stillCurrent:()=>boolean=()=>true){
+      const record=receipts.get(receipt);
+      check(record&&properties.length&&new Set(properties).size===properties.length&&properties.every(p=>record.clips.every(c=>c.jobs.some(j=>j.plan.property===p))),'No matching owned bake to restore');
+      check(!busy,'A native bake is already active');busy=true;
+      let attempted=false;
+      try{
+        check(stillCurrent(),'Restore canceled');
+        const chosen={...record,clips:record.clips.map(c=>({...c,jobs:c.jobs.filter(j=>properties.includes(j.plan.property))}))};
+        const p=await host!.Project.getActiveProject(),seq=await p?.getActiveSequence();
+        check(p&&seq&&guid(p)===guid(record.project)&&guid(seq)===guid(record.sequence),'Project or sequence changed');
+        const items=await (await seq.getSelection()).getTrackItems();
+        check(items.length===chosen.clips.length&&chosen.clips.every(c=>items.includes(c.item)),'Select the original baked clips');
+        for(const c of chosen.clips){
+          check((await c.item.getInPoint()).ticks===c.range.inTicks&&(await c.item.getOutPoint()).ticks===c.range.outTicks&&(await c.item.getStartTime()).ticks===c.start&&(await c.item.getEndTime()).ticks===c.end,'Clip range changed');
+          const chain=await c.item.getComponentChain();
+          check(chain.getComponentCount()===c.components.length&&c.components.every((component,i)=>chain.getComponentAtIndex(i)===component),'Effect chain changed');
+        }
+        await verify(chosen);check(stillCurrent(),'Restore canceled');
+        let committed=false,entered=false;
+        p.lockedAccess(()=>{
+          check(!entered,'Repeated lock callback');entered=true;check(stillCurrent(),'Restore canceled');
+          for(const c of chosen.clips)for(const j of c.jobs){
+            const expected=j.plan.keys.map(k=>k.timeTicks),actual=j.param.getKeyframeListAsTickTimes().map(k=>k.ticks);
+            check(j.component.getParam(j.index)===j.param&&j.param.isTimeVarying()&&actual.length===expected.length&&expected.every(t=>actual.includes(t)),'Owned keys changed inside lock');
+            for(const t of expected){
+              const key=j.param.getKeyframePtr(host!.TickTime.createWithTicks(t));
+              check(JSON.stringify(rawValue(key.value,j.plan.property))===JSON.stringify(j.observed?.get(t)),'Owned keyframe payload changed inside lock');
+            }
+          }
+          attempted=true;
+          committed=p.executeTransaction(group=>{
+            for(const c of chosen.clips)for(const j of c.jobs){
+              for(const key of j.plan.keys)check(group.addAction(j.param.createRemoveKeyframeAction(host!.TickTime.createWithTicks(key.timeTicks)))!==false,'Cannot remove owned keyframe');
+              check(group.addAction(j.param.createSetTimeVaryingAction(false))!==false,'Cannot restore static property');
+              const value=typeof j.base==='number'?j.base:new host!.PointF(j.base.x,j.base.y);
+              check(group.addAction(j.param.createSetValueAction(j.param.createKeyframe(value)))!==false,'Cannot restore original value');
+            }
+          },'StateMotion restore owned native bake');
+        });
+        check(entered&&committed,'Premiere refused restore transaction');
+        for(const c of chosen.clips)for(const j of c.jobs){
+          check(freshStatic(j.param)&&sameBakeValue(rawValue(await j.param.getValueAtTime(host!.TickTime.createWithTicks(c.range.inTicks)),j.plan.property),j.base),'Restored base value was not verified');
+        }
+        for(const c of record.clips)c.jobs=c.jobs.filter(j=>!properties.includes(j.plan.property));
+        const remaining=record.clips[0].jobs.map(j=>j.plan.property);
+        receipts.delete(receipt);
+        const next:BakeReceipt|undefined=remaining.length?{label:receipt.label,properties:remaining,clips:receipt.clips}:undefined;
+        if(next)receipts.set(next,record);
+        return {verified:true as const,receipt:next,restored:properties.length};
+      }catch(e){
+        if(attempted){receipts.delete(receipt);throw Error((e instanceof Error?e.message:String(e))+'. Inspect Effect Controls and Undo the restore transaction if applied.')}
         throw e;
       }finally{busy=false}
     }

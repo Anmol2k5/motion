@@ -2,7 +2,7 @@ import {el,clear,svgFromString} from './components.ts';
 import type {CurveDocument} from '../domain/advancedCurve.ts';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
 import {bakeCompatibility,type BakeProperty,type BakeValue,type PropertyTiming} from '../domain/nativeBakePlan.ts';
-import {createNativeBakeAdapter,type NativeBakeAdapter,type BakeReview} from '../host/nativeBake.ts';
+import {createNativeBakeAdapter,type NativeBakeAdapter,type BakeReview,type BakeReceipt} from '../host/nativeBake.ts';
 export interface NativeBakeOptions {
   getCurve?:()=>CurveDocument;
   getPreset?:()=>StateMotionPreset|undefined;
@@ -20,6 +20,8 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
   const duration=el('input',{class:'sm-input',type:'number',min:'0',max:'3600',step:'.05',placeholder:'Preset timing','aria-label':'Optional duration in seconds'});
   duration.style.width='110px';
   const status=el('p',{class:'sm-operation-status',role:'status','aria-live':'polite'}),detail=el('div',{class:'sm-bake-preview'});
+  let receipt:BakeReceipt|undefined;let restoreChosen=new Set<BakeProperty>();let restoreReviewed=false;let restoreVersion=0;
+  const restoreArea=el('div',{class:'sm-owned-restore'});
   let revision=0,busy=false,disposed=false,review:BakeReview|undefined,reviewRevision=-1;
   let timingInputs=new Map<BakeProperty,{duration:HTMLInputElement;delay:HTMLInputElement;alignment:HTMLSelectElement}>();
   let reviewedCurveSignature='';
@@ -28,7 +30,7 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
   const applyButton=el('button',{class:'sm-btn',type:'button',text:'Apply reviewed keyframes','data-action':'native-bake-apply'});
   const cancelButton=el('button',{class:'sm-btn secondary',type:'button',text:'Clear review','data-action':'native-bake-cancel'});
   root.append(help,source,props,el('div',{class:'sm-actionbar'},[sampling,el('label',{},[override,'Use current graph']),duration]),
-    el('div',{class:'sm-actionbar'},[reviewButton,applyButton,cancelButton]),status,detail);
+    el('div',{class:'sm-actionbar'},[reviewButton,applyButton,cancelButton]),status,detail,restoreArea);
   container.append(root);
   function updateControls(){
     const locked=busy||disposed;
@@ -106,12 +108,32 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
     status.textContent='Applying one reviewed Premiere undo transaction…';
     const result=await adapter.commit(r,()=>!disposed&&revision===own&&(!override.checked||reviewedCurveSignature===JSON.stringify(options.getCurve?.())));
     if(disposed||revision!==own)return;
-    invalidate();status.textContent='Verified '+result.count+' keyframe times, values and interpolation. Check footage in Premiere.';
+    receipt=result.receipt;renderRestore();invalidate();status.textContent='Verified '+result.count+' keyframe times, values and interpolation. Check footage in Premiere.';
   }));
+  function renderRestore(){
+    restoreVersion++;clear(restoreArea);restoreReviewed=false;restoreChosen=new Set(receipt?.properties??[]);
+    if(!receipt||!adapter||typeof adapter.restore!=='function')return;
+    const r=receipt;
+    restoreArea.append(el('h3',{text:'Restore last verified bake · '+r.label}),el('p',{class:'sm-small',text:'Restore original static values for '+r.clips+' selected original clip(s). Any user-modified or extra keyframe causes refusal. This recovery receipt lasts for this panel session.'}));
+    const confirm=el('button',{class:'sm-btn secondary',type:'button',text:'Review restore','data-action':'native-bake-restore-review'});
+    const apply=el('button',{class:'sm-btn',type:'button',text:'Restore checked properties','data-action':'native-bake-restore'});apply.disabled=true;
+    for(const property of r.properties){const box=el('input',{type:'checkbox','aria-label':'Restore '+property});box.checked=true;
+      box.addEventListener('change',()=>{if(box.checked)restoreChosen.add(property);else restoreChosen.delete(property);restoreVersion++;restoreReviewed=false;apply.disabled=true});
+      restoreArea.append(el('label',{},[box,property]));
+    }
+    confirm.addEventListener('click',()=>{restoreReviewed=restoreChosen.size>0;apply.disabled=!restoreReviewed;if(restoreReviewed)status.textContent='Restore original static '+[...restoreChosen].join(', ')+' on the reviewed '+r.clips+' clip(s).'});
+    apply.addEventListener('click',()=>run(async()=>{
+      if(!receipt||receipt!==r||!restoreReviewed||!restoreChosen.size)return;
+      restoreReviewed=false;apply.disabled=true;const own=revision,version=restoreVersion;
+      const result=await adapter!.restore(r,[...restoreChosen],()=>!disposed&&revision===own&&restoreVersion===version);
+      if(disposed||revision!==own||restoreVersion!==version)return;receipt=result.receipt;renderRestore();status.textContent='Verified restored '+result.restored+' property lane(s).';
+    }));
+    restoreArea.append(confirm,apply);
+  }
   // Invalidates a preflight or pending detached-key preparation. This is not
   // an Undo button: an already committed host action cannot be silently undone.
   cancelButton.addEventListener('click',()=>{invalidate();status.textContent='Review cleared. If a host write was already dispatched, inspect Effect Controls.'});
   for(const control of [sampling,override,duration])control.addEventListener('change',invalidate);
   refresh();
-  return {refresh,dispose(){disposed=true;revision++;review=undefined;root.remove()}};
+  return {refresh,dispose(){disposed=true;revision++;review=undefined;receipt=undefined;root.remove()}};
 }

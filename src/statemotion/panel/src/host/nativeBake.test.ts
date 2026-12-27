@@ -14,7 +14,8 @@ function fixture(){
     getKeyframePtr:(t:any)=>p.keys.get(t.ticks),
     getValueAtTime:async(t:any)=>p.keys.has(t.ticks)?p.keys.get(t.ticks).value.value+(p.wrongValue?1:0):p.base,
     createKeyframe:makeKey,createSetTimeVaryingAction:(v:boolean)=>()=>{p.varying=v},
-    createAddKeyframeAction:(k:any)=>()=>{p.keys.set(k.position.ticks,k)}});
+    createAddKeyframeAction:(k:any)=>()=>{p.keys.set(k.position.ticks,k)},
+    createRemoveKeyframeAction:(t:any)=>()=>{p.keys.delete(t.ticks)},createSetValueAction:(k:any)=>()=>{p.base=k.value.value}});
   const component:any={getMatchName:async()=> 'AE.ADBE Motion',getDisplayName:async()=> 'Motion',getParamCount:()=>1,getParam:()=>p};
   const components=[component],chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i]};
   const item:any={getSpeed:async()=>1,isSpeedReversed:async()=>0,isAdjustmentLayer:async()=>false,getProjectItem:async()=>({isSequence:async()=>false}),
@@ -30,9 +31,10 @@ function fixture(){
 const request:any={preset:{name:'Scale',parameters:{'transform.scaleX.b':1.2,'transform.scaleY.b':1.2}},properties:['Scale'],sampling:{density:'every-frame'}};
 {
  const f=fixture(),review=await f.adapter.review(request);assert.equal(review.totalKeys,30);assert.equal(f.transactions(),0);
- const result=await f.adapter.commit(review);assert.deepEqual(result,{verified:true,count:30});assert.equal(f.transactions(),1);assert.equal(f.p.keys.size,30);
+ const result=await f.adapter.commit(review);assert.equal(result.verified,true);assert.equal(result.count,30);assert.equal(f.transactions(),1);assert.equal(f.p.keys.size,30);
  await assert.rejects(f.adapter.commit(review),/Review again/);
  await assert.rejects(f.adapter.review(request),/Existing Scale/);
+ const restored=await f.adapter.restore(result.receipt,['Scale']);assert.equal(restored.verified,true);assert.equal(f.transactions(),2);assert.equal(f.p.keys.size,0);assert.equal(f.p.base,100);assert.equal(f.p.varying,false);
 }
 {
  const f=fixture(),review=await f.adapter.review(request);f.p.base=95;
@@ -61,5 +63,10 @@ const request:any={preset:{name:'Scale',parameters:{'transform.scaleX.b':1.2,'tr
 {
  const f=fixture();f.components.push({getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getDisplayName:async()=> 'StateMotion'});
  await assert.rejects(f.adapter.review(request),/double-apply/);assert.equal(f.transactions(),0);
+}
+{
+ const f=fixture(),review=await f.adapter.review(request),result=await f.adapter.commit(review);
+ const first=[...f.p.keys.values()][0] as any;first.value.value=125;
+ await assert.rejects(f.adapter.restore(result.receipt,['Scale']),/not verified/);assert.equal(f.transactions(),1);
 }
 console.log('PASS native bake host contract fixture: reviewed single locked transaction, verified values/times/interpolation, stale/duplicate/cancel/existing/nested/double-render refusal');
