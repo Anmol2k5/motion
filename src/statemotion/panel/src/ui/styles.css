@@ -360,3 +360,16 @@ button:focus, input:focus, select:focus, .sm-card:focus { outline: 2px solid var
 .sm-managed-count { display:block; margin:5px 0; color:var(--sm-text-dim); }
 #sm-panel-manage .sm-row { flex-wrap:wrap; gap:4px; }
 #sm-panel-manage .sm-row .sm-btn { width:auto; }
+
+/* Curves and Timeline are integrated views rather than detached tools. */
+.sm-advanced-curves,.sm-native-bake { display:flex; flex-direction:column; gap:7px; padding:8px; min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.sm-advanced-curves .sm-actionbar,.sm-native-bake .sm-actionbar { display:flex; flex-wrap:wrap; gap:4px; padding:5px; border-radius:4px; border:1px solid var(--sm-border); }
+.sm-advanced-curves .sm-btn,.sm-native-bake .sm-btn { width:auto; padding:5px 8px; min-height:27px; }
+.sm-advanced-curves select,.sm-native-bake select { width:auto; max-width:100%; }
+.sm-advanced-curves .sm-small,.sm-native-bake .sm-small { color:var(--sm-text-dim); font-size:11px; line-height:1.45; margin:0; }
+.sm-advanced-curves .sm-curve-graph { max-width:100%; overflow:hidden; }
+.sm-advanced-curves textarea { min-height:74px; max-width:100%; }
+.sm-native-bake h3,.sm-native-bake h4 { margin:5px 0; font-size:12px; }
+.sm-bake-preview { display:flex; flex-direction:column; gap:3px; }
+.sm-timeline-head { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:5px; padding:8px; border-bottom:1px solid var(--sm-border); }
+.sm-timeline-head .sm-btn { width:auto; }

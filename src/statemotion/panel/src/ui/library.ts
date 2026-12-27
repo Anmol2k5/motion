@@ -28,6 +28,10 @@ export class LibraryView {
  private generation=0;
  constructor(private repo:PresetRepository,private getLibrary:()=>LibraryModel,private cb:LibraryCallbacks){}
  setContainer(_container:HTMLElement){}
+ selectKeyframeMode(){
+  if(!this.cb.onChooseKeyframe)return;
+  this.keyframeMode=true;this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};
+ }
  dispose(){++this.generation;this.preview.stop();}
  async render(container:HTMLElement):Promise<void>{
   this.preview.stop();
