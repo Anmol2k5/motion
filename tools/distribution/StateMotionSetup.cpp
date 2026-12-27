@@ -88,8 +88,8 @@ void assertSignedSetup(const fs::path& ownPath) {
     WINTRUST_DATA data{};data.cbStruct=sizeof(data);data.dwUIChoice=WTD_UI_NONE;
     data.fdwRevocationChecks=WTD_REVOKE_WHOLECHAIN;data.dwUnionChoice=WTD_CHOICE_FILE;data.pFile=&file;data.dwStateAction=WTD_STATEACTION_VERIFY;
     data.dwProvFlags=WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
-    const LONG status=WinVerifyTrust(INVALID_HANDLE_VALUE,&policy,&data);
-    struct TrustState { GUID& policy; WINTRUST_DATA& data; ~TrustState(){ data.dwStateAction=WTD_STATEACTION_CLOSE;WinVerifyTrust(INVALID_HANDLE_VALUE,&policy,&data); } } cleanup{policy,data};
+    const LONG status=WinVerifyTrust(reinterpret_cast<HWND>(INVALID_HANDLE_VALUE),&policy,&data);
+    struct TrustState { GUID& policy; WINTRUST_DATA& data; ~TrustState(){ data.dwStateAction=WTD_STATEACTION_CLOSE;WinVerifyTrust(reinterpret_cast<HWND>(INVALID_HANDLE_VALUE),&policy,&data); } } cleanup{policy,data};
     if (status!=ERROR_SUCCESS) throw std::runtime_error("Commercial Setup signature is missing, not trusted, or revocation could not be verified. Obtain the signed release from the publisher.");
     auto provider=WTHelperProvDataFromStateData(data.hWVTStateData);
     auto signer=provider?WTHelperGetProvSignerFromChain(provider,0,FALSE,0):nullptr;
