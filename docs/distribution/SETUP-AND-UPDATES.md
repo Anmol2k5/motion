@@ -14,7 +14,7 @@ python tools/distribution/build_setup.py --directory $ReleaseDirectory `
     --output dist/windows-setup
 ```
 
-For a strictly internal **host-validation** package, add `--allow-host-validation`. This does not allow a development or unsigned package into the commercial channel. The output contains `StateMotionSetup.exe`, its `SETUP-BUILD-INFO.json` and exact `release/` payload. The setup is compiled `/MT` with Control Flow Guard and x64 PE validation; the maintainer must sign/timestamp/verify the final EXE with the independent publisher certificate on a configured signing workstation before any customer distribution. The produced EXE remains explicitly marked unsigned internal build until then; it is never implicitly promoted. Compile checks are not install tests.
+For a strictly internal **host-validation** package, add `--allow-host-validation`. This does not allow a development or unsigned package into the commercial channel. The output contains `StateMotionSetup.exe`, its `SETUP-BUILD-INFO.json` and exact `release/` payload. The setup is compiled `/MT` with Control Flow Guard and x64 PE validation; the maintainer must sign/timestamp/verify the final EXE with the independent publisher certificate on a configured signing workstation before any customer distribution. The produced EXE remains explicitly marked unsigned internal build until then; it is never implicitly promoted. The commercial-channel Setup also refuses to request UAC unless its own actual WinTrust signature chain and pinned publisher certificate match. Internal host-validation is separately labelled. Compile checks are not install tests.
 
 Customer instructions after package/signing certification:
 
@@ -56,12 +56,12 @@ python tools/distribution/update_catalog.py prepare-catalog --directory $Release
 openssl pkeyutl -sign -inkey <fixture-private-key> -rawin -in catalog.json -out catalog.sig
 ```
 
-Deliver the signer public key and its SHA-256 fingerprint of DER SubjectPublicKeyInfo through an independent trusted channel. Pin rotation is deliberate; never accept a key supplied alongside untrusted update metadata as its own trust anchor. Signature verification uses actual Ed25519 cryptography, canonical bytes and a strict schema. A consumer must persist the newest trusted issuance timestamp outside downloaded metadata, and pass it back as `--min-issued-at` to reject signed stale-catalog replay. Verify an already downloaded local archive without extraction to arbitrary destinations:
+Deliver the signer public key and its SHA-256 fingerprint of DER SubjectPublicKeyInfo through an independent trusted channel. Pin rotation is deliberate; never accept a key supplied alongside untrusted update metadata as its own trust anchor. Signature verification uses actual Ed25519 cryptography, canonical bytes and a strict schema. A consumer must persist both the newest trusted issuance timestamp and exact `catalogSha256` outside downloaded metadata, and pass them back as `--min-issued-at` and `--last-catalog-sha256` to reject signed stale-catalog replay and conflicting same-time issuance. Verify an already downloaded local archive without extraction to arbitrary destinations:
 
 ```powershell
 python tools/distribution/update_catalog.py verify-catalog --catalog catalog.json `
     --signature catalog.sig --public-key $TrustedPublicKeyPem --trusted-key-sha256 $IndependentPin `
-    --channel stable --installed-version 1.0.0 --min-issued-at $LastAcceptedIssueTime `
+    --channel stable --installed-version 1.0.0 --min-issued-at $LastAcceptedIssueTime --last-catalog-sha256 $LastAcceptedCatalogDigest `
     --archive StateMotion-release.zip
 ```
 

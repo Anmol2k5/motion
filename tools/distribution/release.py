@@ -53,7 +53,7 @@ SYSTEM_IMPORTS = {'advapi32.dll','bcrypt.dll','crypt32.dll','cryptbase.dll','gdi
                   'user32.dll','userenv.dll','ucrtbase.dll','version.dll','winhttp.dll',
                   'wininet.dll','winmm.dll','wldap32.dll','ws2_32.dll','normaliz.dll',
                   'iphlpapi.dll','psapi.dll','dbghelp.dll','comdlg32.dll','comctl32.dll',
-                  'rpcrt4.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll',
+                  'rpcrt4.dll','wintrust.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll',
                   'msvcp140_atomic_wait.dll','msvcp140_codecvt_ids.dll',
                   'vcruntime140.dll','vcruntime140_1.dll','concrt140.dll','bcryptprimitives.dll'}
 
@@ -589,7 +589,7 @@ def assemble(args):
         for kind,data in files.items():
             (staging / ARTIFACT_FILES[kind]).write_bytes(data)
         (staging / 'release.json').write_bytes(manifest_blob)
-        (staging / 'SHA256SUMS.txt').write_text(''.join(f'{sha(data)}  {ARTIFACT_FILES[kind]}\n' for kind,data in sorted(files.items())) + f'{sha(manifest_blob)}  release.json\n', encoding='ascii')
+        (staging / 'SHA256SUMS.txt').write_bytes(manifest_sums(manifest, manifest_blob))
         verify_directory(staging, sha(manifest_blob))
         if output.exists() or output.is_symlink():
             fail('Output already exists; choose a new directory')
@@ -601,7 +601,22 @@ def assemble(args):
             'hostValidation':manifest['hostValidation']}
 
 
+def manifest_sums(manifest, manifest_bytes):
+    return (''.join(f"{record['sha256']}  {record['file']}\n" for _, record in sorted(manifest['artifacts'].items())) +
+            f'{sha(manifest_bytes)}  release.json\n').encode('ascii')
+
+
+def verify_sums(blob, manifest, manifest_bytes):
+    # Legacy Windows packs used text-mode writes (CRLF). New releases always
+    # write LF. Both encodings are byte-exact checks, not free-form normalization.
+    expected = manifest_sums(manifest, manifest_bytes)
+    if blob not in (expected, expected.replace(b'\n', b'\r\n')):
+        fail('Release checksum sidecar differs from the manifest')
+
+
 def verify_directory(directory: Path, expected: str):
+    if directory.is_symlink() or not directory.is_dir():
+        fail('Expected a regular verified release directory')
     manifest_bytes = read_file(directory/'release.json')
     if sha(manifest_bytes) != require_sha(expected, 'trusted release manifest'):
         fail('Release manifest SHA-256 mismatch')
@@ -641,6 +656,10 @@ def verify_directory(directory: Path, expected: str):
         if record != artifact(data, record['file']):
             fail('Artifact checksum/length mismatch: ' + kind)
         verified[kind] = data
+    expected_files = {'release.json', 'SHA256SUMS.txt', *(v['file'] for v in artifacts.values())}
+    if set(item.name for item in directory.iterdir()) != expected_files:
+        fail('Release directory has missing or unapproved files')
+    verify_sums(read_file(directory/'SHA256SUMS.txt'), manifest, manifest_bytes)
     _, signed = pe_image(verified['native'])
     native_receipt = expect_dict(load_json(verified['nativeEvidence']), 'release native provenance')
     panel_receipt = expect_dict(load_json(verified['panelEvidence']), 'release panel provenance')

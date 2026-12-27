@@ -5,6 +5,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <bcrypt.h>
+#include <wintrust.h>
+#include <softpub.h>
+#include <wincrypt.h>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -17,6 +20,8 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "wintrust.lib")
+#pragma comment(lib, "crypt32.lib")
 namespace fs = std::filesystem;
 namespace {
 constexpr wchar_t Title[] = L"StateMotion Setup";
@@ -72,6 +77,30 @@ std::wstring pathOfExecutable() {
     DWORD n=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));
     if(!n||n>=path.size()) throw std::runtime_error("Could not determine package folder.");
     return std::wstring(path.data(),n);
+}
+void assertSignedSetup(const fs::path& ownPath) {
+    // Commercial setup must independently verify the running executable's
+    // Authenticode chain AND the pinned publisher leaf before requesting UAC.
+    // An unsigned host-validation build is separately labelled and never sale.
+    auto locked=openLocked(ownPath,false);
+    WINTRUST_FILE_INFO file{};file.cbStruct=sizeof(file);file.pcwszFilePath=ownPath.c_str();file.hFile=locked.get();
+    GUID policy=WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    WINTRUST_DATA data{};data.cbStruct=sizeof(data);data.dwUIChoice=WTD_UI_NONE;
+    data.fdwRevocationChecks=WTD_REVOKE_WHOLECHAIN;data.dwUnionChoice=WTD_CHOICE_FILE;data.pFile=&file;data.dwStateAction=WTD_STATEACTION_VERIFY;
+    data.dwProvFlags=WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
+    const LONG status=WinVerifyTrust(INVALID_HANDLE_VALUE,&policy,&data);
+    struct TrustState { GUID& policy; WINTRUST_DATA& data; ~TrustState(){ data.dwStateAction=WTD_STATEACTION_CLOSE;WinVerifyTrust(INVALID_HANDLE_VALUE,&policy,&data); } } cleanup{policy,data};
+    if (status!=ERROR_SUCCESS) throw std::runtime_error("Commercial Setup signature is missing, not trusted, or revocation could not be verified. Obtain the signed release from the publisher.");
+    auto provider=WTHelperProvDataFromStateData(data.hWVTStateData);
+    auto signer=provider?WTHelperGetProvSignerFromChain(provider,0,FALSE,0):nullptr;
+    if(!signer||!signer->csCertChain||!signer->pasCertChain||!signer->pasCertChain[0].pCert)
+        throw std::runtime_error("Could not identify the verified Setup publisher.");
+    std::array<BYTE,20> sha1{};DWORD bytes=static_cast<DWORD>(sha1.size());
+    if(!CertGetCertificateContextProperty(signer->pasCertChain[0].pCert,CERT_SHA1_HASH_PROP_ID,sha1.data(),&bytes)||bytes!=sha1.size())
+        throw std::runtime_error("Could not read the verified Setup publisher fingerprint.");
+    constexpr wchar_t hex[]=L"0123456789ABCDEF";std::wstring thumb;
+    for(auto b:sha1){thumb.push_back(hex[b>>4]);thumb.push_back(hex[b&15]);}
+    if(thumb!=setupPins::publisherThumbprint) throw std::runtime_error("Setup signer does not match its independently pinned release publisher.");
 }
 fs::path powershell() {
     wchar_t path[MAX_PATH]{};
@@ -133,7 +162,9 @@ bool runWorker(const LockedPackage& package,const wchar_t* action,bool elevate,b
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) throw std::runtime_error("Could not restrict setup DLL search.");
     if (isElevated()) { show(L"Open Setup as the normal Premiere user, not as administrator. Setup requests elevation only for native file changes.",MB_OK|MB_ICONWARNING); return 1; }
-    LockedPackage package(fs::path(pathOfExecutable()).parent_path());
+    auto ownPath=fs::path(pathOfExecutable());
+    if(!setupPins::hostValidation) assertSignedSetup(ownPath);
+    LockedPackage package(ownPath.parent_path());
     if(setupPins::hostValidation && !ask(L"INTERNAL HOST VALIDATION ONLY. This candidate is not certified for sale. Continue to the local verification and install choices?")) return 1;
     if(!runWorker(package,L"ValidatePackage",false)) { show(L"Package or publisher verification failed. Check the supplied release guide. No installation was started.",MB_OK|MB_ICONERROR); return 1; }
     const int choice=MessageBoxW(nullptr,L"Install or upgrade StateMotion?\n\nYes: install/upgrade native effect and matching panel.\nNo: choose maintenance options.\nCancel: exit without changes.\n\nClose Adobe applications before proceeding.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);

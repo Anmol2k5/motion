@@ -64,8 +64,24 @@ function Assert-ReleasePackage {
     $package = Assert-NoReparse $PackageDirectory
     if (-not (Test-Path -LiteralPath $package -PathType Container)) { throw 'Release directory missing.' }
     $manifestPath = Join-Path $package 'release.json'
-    if ((Get-ExactHash $manifestPath) -ne $TrustedManifestSha256.ToLowerInvariant()) { throw 'Release manifest hash mismatch.' }
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    # Hash the exact bytes that will be decoded, never hash a path and then
+    # independently re-read it. This prevents manifest substitution between checks.
+    $null = Assert-NoReparse $manifestPath
+    $manifestFile = [IO.File]::Open($manifestPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        if ($manifestFile.Length -le 0 -or $manifestFile.Length -gt 1048576) { throw 'Unexpected release manifest length.' }
+        $bytes = New-Object byte[] ([int]$manifestFile.Length)
+        $offset = 0
+        while ($offset -lt $bytes.Length) {
+            $read = $manifestFile.Read($bytes,$offset,$bytes.Length-$offset)
+            if ($read -le 0) { throw 'Incomplete release manifest.' }
+            $offset += $read
+        }
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try { $digest = ([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() } finally { $hasher.Dispose() }
+        if ($digest -cne $TrustedManifestSha256.ToLowerInvariant()) { throw 'Release manifest hash mismatch.' }
+        $manifest = ([Text.UTF8Encoding]::new($false,$true)).GetString($bytes) | ConvertFrom-Json
+    } finally { $manifestFile.Dispose() }
     if ($manifest.schemaVersion -ne 1 -or $manifest.product -ne $Product -or $manifest.target -ne 'windows-x64' -or
         $manifest.effectMatchName -ne $Match -or $manifest.panelId -ne $PanelId -or
         $manifest.version -notmatch '^((0|[1-9][0-9]{0,5})\.){2}(0|[1-9][0-9]{0,5})$' -or
@@ -83,6 +99,9 @@ function Assert-ReleasePackage {
     if ($manifest.licenseProfile -eq 'commercial') { $expectedKeys += @('activation','activationEvidence','thirdPartyNotices') }
     $actualKeys = @($manifest.artifacts.PSObject.Properties.Name | Sort-Object)
     if (($actualKeys -join ',') -ne (($expectedKeys | Sort-Object) -join ',')) { throw 'Unexpected artifact inventory.' }
+    $expectedNames = @('release.json','SHA256SUMS.txt') + @($expectedKeys | ForEach-Object { $RequiredFiles[$_] })
+    $actualNames = @(Get-ChildItem -LiteralPath $package -Force | ForEach-Object { $_.Name })
+    if ((($actualNames | Sort-Object) -join ',') -cne (($expectedNames | Sort-Object) -join ',')) { throw 'Release directory has unexpected/missing files.' }
     foreach ($kind in $expectedKeys) {
         $record = $manifest.artifacts.$kind
         if ($record.file -cne $RequiredFiles[$kind] -or $record.sha256 -notmatch '^[0-9a-f]{64}$' -or $record.bytes -le 0) { throw "Invalid artifact record: $kind" }
@@ -197,6 +216,10 @@ function Get-OwnedReceipt([string]$Receipt, [string]$Binary) {
     if ((Get-ExactHash $Binary) -ne $owner.nativeSha256) { throw 'Externally modified installation. Refusing to overwrite/remove it.' }
     return $owner
 }
+function Test-SameOwner($First,$Second) {
+    if ($null -eq $First -or $null -eq $Second) { return ($null -eq $First -and $null -eq $Second) }
+    return ($First.nativeSha256 -ceq $Second.nativeSha256 -and $First.version -ceq $Second.version -and $First.sourceCommit -ceq $Second.sourceCommit)
+}
 function Assert-RepairReceipt([string]$Receipt,[string]$Binary,$Package,[string]$Kind) {
     if (Test-Path -LiteralPath $Binary) { return (Get-OwnedReceipt $Receipt $Binary) }
     if (-not (Test-Path -LiteralPath $Receipt)) { throw 'No existing managed receipt to repair. Use Install for a new installation.' }
@@ -222,7 +245,7 @@ function Repair-ManagedBinary([string]$Directory,[string]$Binary,[string]$Receip
         if ((Get-ExactHash $stage) -ne $owner.nativeSha256) { throw 'Repair staging checksum mismatch.' }
         Assert-NoAdobeHosts
         $fresh = Assert-RepairReceipt $Receipt $Binary $Package $Kind
-        if ($fresh.nativeSha256 -ne $owner.nativeSha256 -or (Test-Path -LiteralPath $Binary)) { throw 'Repair state changed before commit.' }
+        if (-not (Test-SameOwner $fresh $owner) -or (Test-Path -LiteralPath $Binary)) { throw 'Repair state changed before commit.' }
         [IO.File]::Move($stage,$Binary)
         $moved = $true
         $verified = Get-OwnedReceipt $Receipt $Binary
@@ -278,7 +301,7 @@ function Install-Native([string]$Directory, [string]$Binary, [string]$Receipt, $
     $stageReceipt = Join-Path $Directory ("receipt.$stamp.pending")
     $backupNative = Join-Path $Directory ("native.$stamp.rollback")
     $backupReceipt = Join-Path $Directory ("receipt.$stamp.rollback")
-    $nativeChanged = $false; $receiptChanged = $false; $complete = $false
+    $nativeChanged = $false; $receiptChanged = $false; $complete = $false; $rollbackVerified = $false
     try {
         [IO.File]::Copy((Join-Path $Package.Directory $RequiredFiles[$Kind]), $stageNative, $false)
         if ((Get-ExactHash $stageNative) -ne $nativeHash) { throw 'Native payload changed during staging.' }
@@ -288,7 +311,7 @@ function Install-Native([string]$Directory, [string]$Binary, [string]$Receipt, $
         Assert-NoAdobeHosts
         # Revalidate prior ownership immediately before the atomic replacement.
         $now = Get-OwnedReceipt $Receipt $Binary
-        if (($null -eq $Owner) -ne ($null -eq $now) -or ($null -ne $Owner -and $Owner.nativeSha256 -ne $now.nativeSha256)) { throw 'Installed binary changed before commit.' }
+        if (-not (Test-SameOwner $Owner $now)) { throw 'Installed binary changed before commit.' }
         if ($null -eq $Owner) { [IO.File]::Move($stageNative,$Binary) }
         else { [IO.File]::Replace($stageNative,$Binary,$backupNative) }
         $nativeChanged = $true
@@ -312,11 +335,14 @@ function Install-Native([string]$Directory, [string]$Binary, [string]$Receipt, $
                 elseif ($null -eq $Owner -and (Get-ExactHash $Binary) -eq $nativeHash) { [IO.File]::Delete($Binary) }
             }
             $restored = Get-OwnedReceipt $Receipt $Binary
-            if (($null -eq $restored) -ne ($null -eq $Owner) -or ($null -ne $Owner -and $restored.nativeSha256 -ne $Owner.nativeSha256)) { throw 'Rollback verification failed.' }
+            if (-not (Test-SameOwner $restored $Owner)) { throw 'Rollback verification failed.' }
+            $rollbackVerified = $true
         } catch { throw "Installation failed: $problem. Rollback incomplete; preserve rollback files and seek support. $($_.Exception.Message)" }
         throw "Installation failed and previous native state was restored: $problem"
     } finally {
-        foreach ($temporary in @($stageNative,$stageReceipt)) { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction Continue } }
+        if ($complete -or $rollbackVerified) {
+            foreach ($temporary in @($stageNative,$stageReceipt)) { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction Continue } }
+        }
         if ($complete) {
             foreach ($backup in @($backupNative,$backupReceipt)) { if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction Continue } }
         }
@@ -328,7 +354,7 @@ function Uninstall-Native([string]$Directory,[string]$Binary,[string]$Receipt,$O
     if ($null -eq $Owner) { Write-Output 'No managed StateMotion native effect present.'; return }
     Assert-NoAdobeHosts
     $current = Get-OwnedReceipt $Receipt $Binary
-    if ($current.nativeSha256 -ne $Owner.nativeSha256) { throw 'Installed binary changed before removal.' }
+    if (-not (Test-SameOwner $current $Owner)) { throw 'Installed binary or receipt changed before removal.' }
     $stamp = [Guid]::NewGuid().ToString('N')
     $backupNative = Join-Path $Directory ("uninstall.$stamp.native.rollback")
     $backupReceipt = Join-Path $Directory ("uninstall.$stamp.receipt.rollback")
@@ -370,9 +396,12 @@ if ($Action -eq 'InstallPanel') {
         $upiaSignature.SignerCertificate.Subject -notmatch '(?i)(?:^|,\s*)(?:O|CN)=Adobe (?:Inc\.?|Systems Incorporated)(?:,|$)') { throw 'Adobe UPIA signature not verified. Use the official Creative Cloud Desktop installation flow instead.' }
     $panel = Join-Path $package.Directory $RequiredFiles.panel
     if ($PSCmdlet.ShouldProcess($panel,'Invoke Adobe UPIA /install (may ask for confirmation)')) {
-        if ((Get-ExactHash $panel) -ne $package.Manifest.artifacts.panel.sha256) { throw 'Panel package changed before dispatch.' }
-        & $upia '/install' $panel
-        if ($LASTEXITCODE -ne 0) { throw "Adobe UPIA install returned $LASTEXITCODE. Inspect Adobe's install logs." }
+        $panelLock = [IO.File]::Open($panel,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try {
+            if ((Get-ExactHash $panel) -ne $package.Manifest.artifacts.panel.sha256) { throw 'Panel package changed before dispatch.' }
+            & $upia '/install' $panel
+            if ($LASTEXITCODE -ne 0) { throw "Adobe UPIA install returned $LASTEXITCODE. Inspect Adobe's install logs." }
+        } finally { $panelLock.Dispose() }
         Write-Output 'Adobe installer returned success. Verify the StateMotion panel in Creative Cloud Desktop > Manage Plugins and Premiere Window > UXP Plugins. Host compatibility and actual panel installation are not proven by this exit code.'
     }
     return

@@ -276,8 +276,12 @@ class CLIIntegrationTest(unittest.TestCase):
         with self.assertRaises(FileExistsError): update_catalog.archive_release(self.out,digest,first)
         with self.assertRaises(ValueError):
             update_catalog.prepare_record(self.out,digest,first,'https://example.invalid/a.zip','stable',1000,self.dir/'catalog.json',now=1000)
+        sums=self.out/'SHA256SUMS.txt'; canonical=sums.read_bytes(); self.assertNotIn(b'\r\n',canonical)
+        sums.write_bytes(canonical.replace(b'\n',b'\r\n')); release.verify_directory(self.out,digest)
+        sums.write_bytes(canonical)
         (self.out/'unapproved.exe').write_bytes(b'not package payload')
         with self.assertRaises(ValueError): update_catalog.archive_release(self.out,digest,self.dir/'extra.zip')
+        with self.assertRaises(ValueError): release.verify_directory(self.out,digest)
         (self.out/'unapproved.exe').unlink()
         (self.out/'SHA256SUMS.txt').write_bytes(b'wrong checksum sidecar')
         with self.assertRaises(ValueError): update_catalog.archive_release(self.out,digest,self.dir/'wrong.zip')

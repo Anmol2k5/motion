@@ -29,8 +29,9 @@ def package_snapshot(directory, expected, allow_host_validation=False):
     if directory.is_symlink() or set(p.name for p in directory.iterdir()) != required:
         raise ValueError('Setup package must contain exactly the verified inventory')
     snapshot = {name:release.read_file(directory/name,release.MAX_ARCHIVE) for name in required}
-    if release.sha(snapshot['release.json']) != expected or snapshot['SHA256SUMS.txt'] != update_catalog.expected_sums(manifest,snapshot['release.json']):
+    if release.sha(snapshot['release.json']) != expected:
         raise ValueError('Release metadata changed during preparation')
+    release.verify_sums(snapshot['SHA256SUMS.txt'],manifest,snapshot['release.json'])
     for record in manifest['artifacts'].values():
         if release.artifact(snapshot[record['file']],record['file']) != record:
             raise ValueError('Release artifact changed during setup preparation')

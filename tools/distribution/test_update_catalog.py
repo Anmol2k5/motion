@@ -54,6 +54,8 @@ class UpdateSchemaTests(unittest.TestCase):
             self.assertTrue(verify()['updateAvailable']); self.assertFalse(verify('1.2.0')['updateAvailable']); self.assertFalse(verify('2.0.0')['updateAvailable'])
             self.assertFalse(verify()['archiveVerified']); self.assertTrue(verify(min_issued_at=1000)['updateAvailable'])
             with self.assertRaises(ValueError): verify(min_issued_at=1001)
+            accepted=verify();self.assertTrue(verify(min_issued_at=1000,last_catalog_sha256=accepted['catalogSha256'])['updateAvailable'])
+            with self.assertRaises(ValueError): verify(min_issued_at=1000,last_catalog_sha256='0'*64)
             with self.assertRaises(ValueError): verify(now=2000)
             with self.assertRaises(ValueError): catalog.verify_catalog(signed,sig,pub,'0'*64,'stable','1.1.0',now=1500)
             with self.assertRaises(ValueError): catalog.verify_catalog(signed,sig,pub,pin,'beta','1.1.0',now=1500)

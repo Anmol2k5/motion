@@ -39,8 +39,7 @@ def release_inventory(manifest):
 
 
 def expected_sums(manifest, manifest_bytes):
-    return (''.join(f"{record['sha256']}  {record['file']}\n" for _, record in sorted(manifest['artifacts'].items())) +
-            f'{sha(manifest_bytes)}  release.json\n').encode('ascii')
+    return release.manifest_sums(manifest, manifest_bytes)
 
 
 def archive_release(directory: Path, manifest_digest: str, output: Path):
@@ -51,8 +50,9 @@ def archive_release(directory: Path, manifest_digest: str, output: Path):
         raise ValueError('Release directory contains extra/missing files or is a link')
     entries = {name: release.read_file(directory / name, release.MAX_ARCHIVE)
                for name in expected}
-    if sha(entries['release.json']) != manifest_digest or entries['SHA256SUMS.txt'] != expected_sums(manifest, entries['release.json']):
-        raise ValueError('Manifest/checksum file changed or is not canonical')
+    if sha(entries['release.json']) != manifest_digest:
+        raise ValueError('Manifest changed during archive preparation')
+    release.verify_sums(entries['SHA256SUMS.txt'],manifest,entries['release.json'])
     for record in manifest['artifacts'].values():
         if release.artifact(entries[record['file']], record['file']) != record:
             raise ValueError('Artifact changed during archive preparation')
@@ -126,8 +126,7 @@ def check_archive(data, rec):
         raise ValueError('Archive release does not match signed catalog commercial identity')
     if set(entries) != release_inventory(manifest):
         raise ValueError('Archive inventory differs from release manifest')
-    if entries['SHA256SUMS.txt'] != expected_sums(manifest, manifest_bytes):
-        raise ValueError('Archive checksum sidecar mismatch')
+    release.verify_sums(entries['SHA256SUMS.txt'],manifest,manifest_bytes)
     # Reuse the real package reader against only the already validated regular
     # root names. Reject a supplied manifest mapping to paths outside this set.
     names = {'release.json', 'SHA256SUMS.txt', *release.ARTIFACT_FILES.values()}
@@ -162,7 +161,7 @@ def prepare_record(directory, expected, archive, url, channel, validity, output,
     return {'catalogSha256': sha(blob), 'version': rec['version'], 'expiresAt': rec['expiresAt']}
 
 
-def verify_catalog(catalog, signature, pubkey, pin, channel, installed, *, now=None, min_issued_at=0, archive=None, openssl='openssl'):
+def verify_catalog(catalog, signature, pubkey, pin, channel, installed, *, now=None, min_issued_at=0, last_catalog_sha256=None, archive=None, openssl='openssl'):
     if not release.VERSION.fullmatch(installed):
         raise ValueError('Installed version must be major.minor.patch')
     if type(min_issued_at) is not int or min_issued_at < 0:
@@ -191,8 +190,12 @@ def verify_catalog(catalog, signature, pubkey, pin, channel, installed, *, now=N
         if result.returncode:
             raise ValueError('Catalog signature verification failed')
     rec = check_record(blob, int(time.time()) if now is None else now, channel)
-    if rec['issuedAt'] < min_issued_at:
-        raise ValueError('Catalog replay rejected by trusted last-seen issuance floor')
+    if last_catalog_sha256 is not None:
+        release.require_sha(last_catalog_sha256, 'last accepted catalog')
+        if min_issued_at == 0:
+            raise ValueError('Last accepted catalog digest requires a trusted issuance floor')
+    if rec['issuedAt'] < min_issued_at or (rec['issuedAt'] == min_issued_at and last_catalog_sha256 is not None and sha(blob) != last_catalog_sha256):
+        raise ValueError('Catalog replay or conflicting same-time issuance rejected by trusted replay floor')
     if archive is not None:
         check_archive(release.read_file(archive, release.MAX_ARCHIVE), rec)
     update = tuple(map(int, rec['version'].split('.'))) > tuple(map(int, installed.split('.')))
@@ -200,7 +203,7 @@ def verify_catalog(catalog, signature, pubkey, pin, channel, installed, *, now=N
             'updateAvailable': update, 'archiveVerified': archive is not None,
             'archiveUrl': rec['archiveUrl'], 'archiveBytes': rec['archiveBytes'],
             'archiveSha256': rec['archiveSha256'], 'manifestSha256': rec['manifestSha256'],
-            'publisherThumbprint': rec['publisherThumbprint'], 'issuedAt': rec['issuedAt'],
+            'publisherThumbprint': rec['publisherThumbprint'], 'issuedAt': rec['issuedAt'], 'catalogSha256':sha(blob),
             'expiresAt': rec['expiresAt'], 'note': 'Signed offline catalog verified; no download or installation performed.'}
 
 
@@ -215,12 +218,12 @@ def main():
     v = sub.add_parser('verify-catalog')
     for flag in ('catalog','signature','public-key'): v.add_argument('--'+flag, type=Path, required=True)
     v.add_argument('--trusted-key-sha256', required=True); v.add_argument('--channel', choices=CHANNELS, required=True); v.add_argument('--installed-version', required=True)
-    v.add_argument('--min-issued-at', type=int, default=0); v.add_argument('--archive', type=Path)
+    v.add_argument('--min-issued-at', type=int, default=0); v.add_argument('--last-catalog-sha256'); v.add_argument('--archive', type=Path)
     args = p.parse_args()
     try:
         if args.command == 'archive': result = archive_release(args.directory,args.trusted_manifest_sha256,args.output)
         elif args.command == 'prepare-catalog': result = prepare_record(args.directory,args.trusted_manifest_sha256,args.archive,args.url,args.channel,args.validity_seconds,args.output)
-        else: result = verify_catalog(args.catalog,args.signature,args.public_key,args.trusted_key_sha256,args.channel,args.installed_version,min_issued_at=args.min_issued_at,archive=args.archive)
+        else: result = verify_catalog(args.catalog,args.signature,args.public_key,args.trusted_key_sha256,args.channel,args.installed_version,min_issued_at=args.min_issued_at,last_catalog_sha256=args.last_catalog_sha256,archive=args.archive)
         sys.stdout.buffer.write(release.json_bytes(result))
     except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as e:
         p.exit(1, f'Update verification failed: {e}\n')
