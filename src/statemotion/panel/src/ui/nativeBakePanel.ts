@@ -159,6 +159,10 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
     const first=BigInt(result.left.ticks),last=BigInt(result.right.ticks);
     const marks=result.keys.map(k=>`<circle cx="${10+300*Number(BigInt(k.timeTicks)-first)/Number(last-first)}" cy="12" r="2.7" fill="#b179ee"/>`).join('');
     pairDetail.append(svgFromString(`<svg width="100%" height="24" viewBox="0 0 320 24"><line x1="10" y1="12" x2="310" y2="12" stroke="#565064"/><circle cx="10" cy="12" r="4" fill="#fff"/><circle cx="310" cy="12" r="4" fill="#fff"/>${marks}</svg>`));
+    const values=[{ticks:result.left.ticks,value:result.left.value},...result.keys.map(k=>({ticks:k.timeTicks,value:Number(k.value)})),{ticks:result.right.ticks,value:result.right.value}];
+    const min=Math.min(...values.map(k=>k.value)),max=Math.max(...values.map(k=>k.value)),scale=Math.max(1e-9,max-min);
+    const path=values.map((k,i)=>(i?'L':'M')+(10+300*Number(BigInt(k.ticks)-first)/Number(last-first)).toFixed(3)+' '+(76-62*(k.value-min)/scale).toFixed(3)).join(' ');
+    pairDetail.append(svgFromString(`<svg width="100%" height="88" viewBox="0 0 320 88"><rect x="10" y="8" width="300" height="72" fill="#201e25" stroke="#565064"/><path d="${path}" stroke="#b179ee" stroke-width="2" fill="none"/></svg>`),el('p',{class:'sm-small',text:'Proposed scalar value range '+format(min)+' to '+format(max)+'. This is the exact sampled keyframe plan, not a rendered footage preview.'}));
     pairStatus.textContent='Verify the endpoints and added-key count, then apply.';
   },pairStatus));
   pairApplyButton.addEventListener('click',()=>run(async()=>{
@@ -166,9 +170,11 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
     if(!r||!adapter?.commitPair||pairReviewedVersion!==own)throw Error('Review the adjacent pair again');
     if(pairGraphSignature!==JSON.stringify(options.getCurve?.())){invalidatePair();throw Error('Graph changed; review the pair again')}
     pairStatus.textContent='Adding reviewed interior keys in one Premiere transaction…';
-    const result=await adapter.commitPair(r,()=>!disposed&&own===pairVersion&&pairGraphSignature===JSON.stringify(options.getCurve?.()));
-    if(disposed||own!==pairVersion)return;
-    invalidatePair();pairStatus.textContent='Verified '+result.count+' new interior keys and '+result.originalCount+' unchanged original keys. Preview actual footage; Premiere Undo restores the pair.';
+    try{
+      const result=await adapter.commitPair(r,()=>!disposed&&own===pairVersion&&pairGraphSignature===JSON.stringify(options.getCurve?.()));
+      if(disposed||own!==pairVersion)return;
+      invalidatePair();pairStatus.textContent='Verified '+result.count+' new interior keys and '+result.originalCount+' unchanged original keys. Preview actual footage; Premiere Undo restores the pair.';
+    }catch(e){if(!disposed&&own===pairVersion)invalidatePair();throw e}
   },pairStatus));
   // Invalidates a preflight or pending detached-key preparation. This is not
   // an Undo button: an already committed host action cannot be silently undone.
