@@ -65,6 +65,16 @@ def fake_imports(modules, *, kind='dll', delay_module=None):
         data[names:names+len(name)]=name
     return bytes(data)
 
+def fake_addon():
+    data=bytearray(fake_imports(['KERNEL32.dll','CRYPT32.dll']))
+    start=88; directory=900; names=960; symbol=1000
+    struct.pack_into('<II',data,start+112,0x1000+directory-512,120)
+    struct.pack_into('<IIIII',data,directory+20,1,1,0x1000+950-512,0x1000+names-512,0x1000+970-512)
+    struct.pack_into('<I',data,names,0x1000+symbol-512)
+    data[symbol:symbol+len(b'UXPAddonInit\0')]=b'UXPAddonInit\0'
+    return bytes(data)
+
+
 def fake_signed(native):
     data=bytearray(native)
     data.extend(b'\0'*((-len(data))%8))
@@ -324,6 +334,59 @@ class CLIIntegrationTest(unittest.TestCase):
         self.assertEqual(manifest['channel'],'host-validation')
         self.assertNotIn('hostEvidence',manifest['artifacts'])
         self.assertEqual(manifest['artifacts']['activation']['sha256'],release.sha(activation))
+
+    def test_explicit_hybrid_gate_exact_inventory_receipts_and_pins(self):
+        # Synthetic non-loadable addon/CCX/UDT attestation tests only. The real
+        # official UDT and SDK are external prerequisites, not represented here.
+        native=fake_imports(['KERNEL32.dll']);self.native_path.write_bytes(native);self.original.write_bytes(native)
+        pins={'publicKeyPinSha256':'d'*64,'cryptoLibSha256':'e'*64}
+        native_receipt=json.loads(self.native_receipt.read_text());native_receipt['licenseProfile']='commercial';native_receipt['licensing']=pins
+        native_receipt['binary'].update(sha256=release.sha(native),bytes=len(native));self.native_receipt.write_bytes(release.json_bytes(native_receipt))
+        activation=fake_imports(['KERNEL32.dll'],kind='exe');act=self.dir/'activation-fixture.exe';act.write_bytes(activation)
+        act_receipt=self.dir/'activation.json';origin='https://example.invalid'
+        act_receipt.write_bytes(release.json_bytes({'licenseProfile':'commercial',**pins,'sourceCommit':self.source['commit'],'sourceDirty':False,
+            'hostCertified':False,'sha256':release.sha(activation),'externalCryptoDlls':[],'peImports':['KERNEL32.dll'],'apiBase':origin}))
+        notices=self.dir/'notice.txt';notices.write_text('SYNTHETIC NOTICE ONLY: no actual commercial license or redistribution entitlement.')
+        original=fake_addon(); addon=self.dir/'synthetic.uxpaddon';addon.write_bytes(original)
+        self.assertEqual(release.addon_exports(original),['UXPAddonInit'])
+        receipt={'schema':1,'kind':'stateMotion-uxp-license-addon','licenseProfile':'commercial','sourceCommit':self.source['commit'],'sourceDirty':False,
+                 'target':'windows-x64','name':release.HYBRID_NAME,'apiBase':origin,**pins,'sha256':release.sha(original),
+                 'sdkHeaderSha256':{n:'a'*64 for n in ('UxpAddon.h','UxpAddonShared.h','UxpAddonTypes.h')},
+                 'imports':['kernel32.dll','crypt32.dll'],'hostCertified':False,'udtPackaged':False}
+        addon_evidence=self.dir/'addon.json';addon_evidence.write_bytes(release.json_bytes(receipt))
+        base=release.get_panel_manifest(ROOT);hybrid=release.hybrid_manifest(base,origin)
+        panel_entries={'manifest.json':release.json_bytes(hybrid),'index.html':b'<html>SYNTHETIC</html>','dist/main.js':b'// fixture',
+                       'dist/main.css':b'/* fixture */',release.HYBRID_ADDON:original}
+        self.panel.write_bytes(zip_bytes(panel_entries.items()))
+        stage={'schema':1,'kind':'hybrid-panel-staging','sourceCommit':self.source['commit'],'target':'windows-x64','hostCertified':False,'udtPackaged':False,
+               'addonOriginalSha256':release.sha(original),'addonSha256':release.sha(original),'addonSigned':False,'publisherThumbprint':None,
+               'addonReceiptSha256':release.sha(addon_evidence.read_bytes()),'files':release.file_map(panel_entries)}
+        self.panel_receipt.write_bytes(release.json_bytes(stage));udt_receipt=self.dir/'udt.json'
+        udt={'kind':'actual-adobe-udt-package','sourceCommit':self.source['commit'],'sourceDirty':False,'stageReceiptSha256':release.sha(self.panel_receipt.read_bytes()),
+             'ccxSha256':release.sha(self.panel.read_bytes()),'addonSha256':release.sha(original),'operator':'SYNTHETIC','evidence':'SYNTHETIC no actual UDT executed'}
+        udt_receipt.write_bytes(release.json_bytes(udt))
+        lic_args=[*self.base_args,'--channel','host-validation','--activation',str(act),'--activation-original',str(act),'--activation-evidence',str(act_receipt),'--third-party-notices',str(notices)]
+        args=[*lic_args,'--hybrid-panel','--hybrid-addon-original',str(addon),'--hybrid-addon-evidence',str(addon_evidence),'--udt-evidence',str(udt_receipt)]
+        self.assertNotEqual(self.run_cli(*lic_args).returncode,0)
+        self.assertNotEqual(self.run_cli(*lic_args,'--hybrid-panel').returncode,0)
+        udt_receipt.write_bytes(release.json_bytes({**udt,'ccxSha256':'a'*64}));self.assertNotEqual(self.run_cli(*args).returncode,0)
+        udt_receipt.write_bytes(release.json_bytes(udt))
+        bad_addon=bytearray(original);struct.pack_into('<H',bad_addon,68,0x14c);addon.write_bytes(bad_addon)
+        self.assertNotEqual(self.run_cli(*args).returncode,0);addon.write_bytes(original)
+        bad_hybrid={**hybrid,'requiredPermissions':{**hybrid['requiredPermissions'],'network':{'domains':['https://other.invalid']}}}
+        self.panel.write_bytes(zip_bytes({**panel_entries,'manifest.json':release.json_bytes(bad_hybrid)}.items()))
+        self.assertNotEqual(self.run_cli(*args).returncode,0);self.panel.write_bytes(zip_bytes(panel_entries.items()))
+        # zip_bytes timestamp may change; bind exact restored bytes.
+        udt['ccxSha256']=release.sha(self.panel.read_bytes());udt_receipt.write_bytes(release.json_bytes(udt))
+        act_bad=json.loads(act_receipt.read_bytes());act_bad['apiBase']='https://other.invalid';act_receipt.write_bytes(release.json_bytes(act_bad))
+        wrong=self.run_cli(*args);self.assertNotEqual(wrong.returncode,0);self.assertIn('matching trust pins',wrong.stderr)
+        act_bad['apiBase']=origin;act_receipt.write_bytes(release.json_bytes(act_bad))
+        result=self.run_cli(*args);self.assertEqual(result.returncode,0,result.stderr)
+        manifest=release.verify_directory(self.out,json.loads(result.stdout)['manifestSha256'])
+        self.assertEqual(manifest['panelProfile'],'hybrid');self.assertEqual(manifest['hostValidation'],'NOT_YET_TESTED')
+        public=release.load_json((self.out/'panel-evidence.json').read_bytes())
+        self.assertEqual(public['addonSha256'],release.sha(original));self.assertEqual(public['addonExports'],['UXPAddonInit'])
+        self.assertNotIn('operator',public)
 
     def test_stale_panel_evidence_fails_without_output(self):
         receipt=json.loads(self.panel_receipt.read_text()); receipt['contract']['bindingRevision']-=1

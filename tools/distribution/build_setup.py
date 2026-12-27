@@ -89,6 +89,8 @@ def build(directory, expected, output, allow_host_validation=False):
             for name in ('installer','native','activation'):
                 if name in manifest['artifacts']:
                     release.verify_authenticode(payload/manifest['artifacts'][name]['file'],manifest['publisherThumbprint'])
+            if manifest.get('panelProfile')=='hybrid':
+                release.verify_embedded_authenticode(release.safe_zip(snapshot['StateMotion.ccx'])[release.HYBRID_ADDON],manifest['publisherThumbprint'])
         for name,data in snapshot.items():
             if release.read_file(payload/name,release.MAX_ARCHIVE) != data:
                 raise ValueError('Staged release changed')
