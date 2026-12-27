@@ -106,8 +106,37 @@ document.querySelector('[data-tab="manage"]').click();await wait(80);if(!documen
 document.querySelector('[data-tab="license"]').click();await wait(30);
 if(!document.body.textContent.includes('Native activation helper not connected')||document.querySelector('[data-license-action="activate"]'))throw Error('Unconfigured license view must not pretend to activate');
 
+// Commercial panel routing: opening the keyframe catalogue must not apply
+// the StateMotion effect, and selecting a card must reach Timeline review.
+if(document.querySelector('[data-tab="timeline"]')){
+ const beforeKeys=commits,componentCount=components.length;
+ document.querySelector('[data-tab="library"]').click();await wait(80);
+ document.querySelector('[data-mode="keys"]').click();await wait(80);
+ if(document.querySelectorAll('.sm-card').length!==57)throw Error('Expected 57 native keyframe candidates');
+ document.querySelector('.sm-card').click();await wait(100);
+ if(document.querySelector('[data-tab="timeline"]').getAttribute('aria-selected')!=='true'||!document.querySelector('.sm-native-bake'))throw Error('Native candidate did not open reviewed Timeline');
+ if(commits!==beforeKeys||components.length!==componentCount||!document.querySelector('[data-action="native-bake-apply"]').disabled)throw Error('Native candidate selection bypassed review or affected host');
+ document.querySelector('[data-tab="curves"]').click();await wait(80);
+ document.querySelector('[data-action="curve-copy"]').click();
+ const originalCurve=document.querySelector('[aria-label="Curve document JSON"]').value;
+ document.querySelector('[data-action="curve-add"]').click();
+ document.querySelector('[data-action="curve-copy"]').click();
+ const editedCurve=document.querySelector('[aria-label="Curve document JSON"]').value;
+ if(JSON.parse(editedCurve).knots.length!==JSON.parse(originalCurve).knots.length+1)throw Error('Graph point edit did not change document');
+ document.querySelector('[data-action="curve-undo"]').click();document.querySelector('[data-action="curve-copy"]').click();
+ if(document.querySelector('[aria-label="Curve document JSON"]').value!==originalCurve)throw Error('Graph undo did not restore original curve');
+ document.querySelector('[data-action="curve-redo"]').click();
+ document.querySelector('[data-tab="timeline"]').click();await wait(80);
+ document.querySelector('[data-tab="curves"]').click();await wait(80);
+ document.querySelector('[data-action="curve-copy"]').click();
+ if(document.querySelector('[aria-label="Curve document JSON"]').value!==editedCurve)throw Error('Graph edit did not survive tab navigation');
+ if(commits!==beforeKeys)throw Error('Unreviewed graph edit affected native host');
+ document.querySelector('[data-tab="library"]').click();await wait(80);
+ document.querySelector('[data-mode="effect"]').click();await wait(80);
+ if(document.querySelectorAll('.sm-card').length!==105)throw Error('Original effect library missing after keyframe mode');
+}
 document.querySelector('[data-tab="inspector"]').click();await wait(80);
-const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: locked preset apply, canonical write, scale/rotation/stop gestures, sampled sequence, license availability and tab routing';result.dataset.status='passed';
+const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: locked preset apply, canonical write, scale/rotation/stop gestures, sampled sequence, license availability, graph and keyframe review routing';result.dataset.status='passed';
 }catch(error){document.getElementById('smoke-result').textContent='FAIL '+error.message}})();
 </script></body></html>`;
 const file=path.join(temp,'smoke.html');writeFileSync(file,html);
