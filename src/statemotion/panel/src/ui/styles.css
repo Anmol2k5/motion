@@ -373,3 +373,9 @@ button:focus, input:focus, select:focus, .sm-card:focus { outline: 2px solid var
 .sm-bake-preview { display:flex; flex-direction:column; gap:3px; }
 .sm-timeline-head { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:5px; padding:8px; border-bottom:1px solid var(--sm-border); }
 .sm-timeline-head .sm-btn { width:auto; }
+
+/* Internal compatibility profile: warning remains visible while navigating. */
+.sm-internal-banner { background:#493616;color:#ffe4ae; border-bottom:1px solid #896329; padding:5px 8px; font-size:10px; line-height:1.35; flex:none; overflow-wrap:anywhere; }
+.sm-internal-body { display:flex;flex:1;flex-direction:column;min-height:0;min-width:0;overflow:hidden; }
+
+.sm-internal-fallback { display:block; overflow-y:auto; padding:0 6px; }
