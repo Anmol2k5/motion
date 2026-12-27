@@ -17,6 +17,9 @@ param(
     [switch]$AllowHostValidation
 )
 $ErrorActionPreference = 'Stop'
+# Process-local only: avoid loading PowerShell modules from writable user paths
+# in an elevated installer worker. No global execution-policy/settings changes.
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
 Set-StrictMode -Version Latest
 $Product = 'StateMotion'
 $Match = 'AE.io.github.anmol2k5.statemotion.effect'

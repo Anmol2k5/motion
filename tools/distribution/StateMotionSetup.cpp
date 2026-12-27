@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <vector>
 #include <array>
+#include <unordered_set>
 #include "setup-package-pins.hpp"
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "shell32.lib")
@@ -98,20 +99,27 @@ struct LockedPackage {
         fs::path current=absolute.root_path();
         if(GetDriveTypeW(current.c_str())!=DRIVE_FIXED) throw std::runtime_error("Extract StateMotion to a local fixed drive.");
         for(const auto& item:absolute.relative_path()) { current/=item; locks.push_back(openLocked(current,true)); }
+        std::unordered_set<std::wstring> expected;
         for(const auto& pin:setupPins::files) {
+            expected.emplace(pin.name);
             auto file=dir/pin.name;
             auto handle=openLocked(file,false);
             if(hashFile(handle.get())!=pin.sha256) throw std::runtime_error("Package integrity verification failed. Obtain the correct complete archive from the publisher.");
             locks.push_back(std::move(handle));
         }
+        for(const auto& entry:fs::directory_iterator(dir)) {
+            if(!expected.erase(entry.path().filename().native())) throw std::runtime_error("Unknown or duplicate release payload.");
+        }
+        if(!expected.empty()) throw std::runtime_error("Incomplete release payload.");
     }
 };
-bool runWorker(const LockedPackage& package,const wchar_t* action,bool elevate) {
+bool runWorker(const LockedPackage& package,const wchar_t* action,bool elevate,bool whatIf=false) {
     auto exe=powershell();
     std::wstring args=L"-NoLogo -NoProfile -NonInteractive -File "+quote(package.script.native())+
         L" -Action "+std::wstring(action)+L" -PackageDirectory "+quote(package.dir.native())+
         L" -TrustedManifestSha256 "+std::wstring(setupPins::manifestSha256)+L" -PublisherThumbprint "+std::wstring(setupPins::publisherThumbprint);
     if(setupPins::hostValidation) args+=L" -AllowHostValidation";
+    if(whatIf) args+=L" -WhatIf";
     SHELLEXECUTEINFOW exec{}; exec.cbSize=sizeof(exec);exec.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_FLAG_NO_UI;
     exec.lpVerb=elevate?L"runas":L"open";exec.lpFile=exe.c_str();exec.lpParameters=args.c_str();const auto system=exe.parent_path();exec.lpDirectory=system.c_str();exec.nShow=SW_SHOWNORMAL;
     // Visible only when the user has explicitly selected an installation or
@@ -131,6 +139,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
     const int choice=MessageBoxW(nullptr,L"Install or upgrade StateMotion?\n\nYes: install/upgrade native effect and matching panel.\nNo: choose maintenance options.\nCancel: exit without changes.\n\nClose Adobe applications before proceeding.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
     if(choice==IDCANCEL) return 0;
     if(choice==IDYES) {
+        if(!runWorker(package,L"Install",false,true) || (setupPins::commercialProfile && !runWorker(package,L"InstallActivation",false,true))) { show(L"Installation preflight failed. No installer writes were attempted. See the release guide.",MB_OK|MB_ICONERROR);return 1; }
         if(!runWorker(package,L"Install",true)) { show(L"Native installation did not complete. No panel or activation installation was attempted. Use the release guide to inspect the installation output.",MB_OK|MB_ICONERROR);return 1; }
         if(setupPins::commercialProfile && !runWorker(package,L"InstallActivation",true)) { show(L"Native effect was installed, but activation utility installation did not complete. Retry maintenance with the exact package. No panel installation attempted.",MB_OK|MB_ICONWARNING);return 1; }
         if(!ask(L"Native file checks completed. Install the UXP panel using Adobe Creative Cloud? Adobe may request confirmation.")) return 0;
@@ -141,6 +150,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
     const int repair=MessageBoxW(nullptr,L"Repair an exact managed release with missing binaries?\n\nYes: verify/restore exact package.\nNo: choose uninstall.\nCancel: leave everything unchanged.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
     if(repair==IDCANCEL)return 0;
     if(repair==IDYES) {
+        if(!runWorker(package,L"Repair",false,true) || (setupPins::commercialProfile && !runWorker(package,L"RepairActivation",false,true))) { show(L"Repair preflight failed. No repair writes were attempted.",MB_OK|MB_ICONWARNING);return 1; }
         if(!runWorker(package,L"Repair",true) || (setupPins::commercialProfile && !runWorker(package,L"RepairActivation",true))) { show(L"Exact repair did not complete. Unknown or modified files are not overwritten.",MB_OK|MB_ICONWARNING);return 1; }
         show(L"Managed repair checks completed. Verify the panel separately through Adobe Creative Cloud.");return 0;
     }
