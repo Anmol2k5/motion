@@ -77,6 +77,12 @@ int main() {
     check(maxTime.count==64&&maxTime.scale==2147483647L&&maxTime.time[63]==2147483647L&&maxTime.time[0]>=0,"large SDK timebase cannot overflow");
     check(buildManualCheckoutTimes(0,1,1,0,1,3).count==0,"invalid checkout timebase refused");
     check(buildManualCheckoutTimes(0,1,1,1,1,65).count==0,"over-budget count refused");
+    check(manualCheckoutAvailable(fractional,true,true),"off-time samples require available checkout and checkin callbacks");
+    check(!manualCheckoutAvailable(fractional,false,true),"missing checkout rejected before borrowing");
+    check(!manualCheckoutAvailable(fractional,true,false),"missing checkin rejected before borrowing");
+    ManualCheckoutTimes sameTime; sameTime.count=3;sameTime.current=17;sameTime.time={17,17,17};
+    check(manualCheckoutAvailable(sameTime,false,false),"same-time samples use existing parameter without callbacks");
+    sameTime.count=65;check(!manualCheckoutAvailable(sameTime,true,true),"corrupt count rejected before callback scan");
     std::printf("\n%s: %d failures\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

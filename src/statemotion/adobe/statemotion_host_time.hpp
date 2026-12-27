@@ -50,6 +50,17 @@ inline ManualCheckoutTimes buildManualCheckoutTimes(long current, long total, lo
     result.count=samples;return result;
 }
 
+// The optional SDK callbacks must both be available before borrowing any
+// parameter. If all requested times equal the caller's current snapshot,
+// no host checkout is required. Invalid counts cannot pass this guard.
+inline bool manualCheckoutAvailable(const ManualCheckoutTimes& times,
+                                    bool hasCheckout, bool hasCheckin) noexcept {
+    if(times.count<0 || times.count>static_cast<int>(times.time.size()))return false;
+    for(int i=0;i<times.count;++i)
+        if(times.time[i]!=times.current)return hasCheckout&&hasCheckin;
+    return true;
+}
+
 // Convert Premiere clip-local layer timing (PF_InData: current_time, total_time,
 // time_scale; all in the same time_scale units) into the host-independent
 // ProgressInput seconds model. Research 006 verifies current_time/total_time are

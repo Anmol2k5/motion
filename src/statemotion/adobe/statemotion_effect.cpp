@@ -445,6 +445,9 @@ Render(
         const auto times=statemotion::host::buildManualCheckoutTimes(
             in_data->current_time,in_data->total_time,in_data->time_step,
             in_data->time_scale,frame.shutterSeconds,samples);
+        if(!statemotion::host::manualCheckoutAvailable(times,
+            in_data->inter.checkout_param!=nullptr,in_data->inter.checkin_param!=nullptr))
+            return PF_Err_INVALID_CALLBACK;
         for(int i=0;i<times.count;++i){
             double value=manual;
             if(i>0 && times.time[i]==times.time[i-1]){
