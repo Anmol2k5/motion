@@ -1,5 +1,5 @@
 import {el} from './components.ts';
-import {sequenceFrame} from '../host/sequenceFrame.ts';
+import {sequenceFrame,SequenceFrameChanged} from '../host/sequenceFrame.ts';
 import {createSequenceNavigation,type SequenceNavigation,type SequenceRange} from '../host/sequenceNavigation.ts';
 
 export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequenceFrame,navigation?:SequenceNavigation){
@@ -55,10 +55,17 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
     if(frame&&request===revision&&active){
      lastKey=frame.key;lastRead=Date.now();
      image.setAttribute('src',frame.url);
-     message.textContent='Sequence at playhead · sampled';
+     message.textContent=frame.sampleSeconds===undefined?'Composited sequence · sampled':'Composited sequence · sampled at '+frame.sampleSeconds.toFixed(2)+' s';
     }
    }
-  }catch{if(request===revision)unavailable();}
+  }catch(error){
+   if(request===revision){
+    if(error instanceof SequenceFrameChanged){
+     image.removeAttribute('src');lastKey=undefined;unavailableSeek();
+     message.textContent='Sequence changed · reading current sequence…';
+    }else unavailable();
+   }
+  }
   finally{
    pending=false;
    if(active&&!seeking)timer=setTimeout(poll,request===revision?250:0);
