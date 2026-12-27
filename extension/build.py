@@ -11,4 +11,6 @@ print(len(data))
 P('catalog.json').write_text(json.dumps(data))
 subprocess.run(['esbuild','app.js','--bundle','--platform=browser','--external:premierepro','--target=es2019','--outfile=main.js'],check=True)
 with zipfile.ZipFile('StateMotion-Keys.ccx','w',zipfile.ZIP_DEFLATED) as z:
- for f in ['manifest.json','index.html','main.js']:z.write(f)
+ for f in ['manifest.json','index.html','main.js','mark.png','board.png']:z.write(f)
+
+P('StateMotion-Keys.zip').write_bytes(P('StateMotion-Keys.ccx').read_bytes())

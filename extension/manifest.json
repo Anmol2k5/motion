@@ -2,8 +2,8 @@
  "manifestVersion": 5,
  "id": "io.github.anmol2k5.statemotion.keys",
  "name": "StateMotion Keys",
- "version": "0.2.0",
+ "version": "0.3.0",
  "main": "index.html",
  "host": {"app":"premierepro","minVersion":"26.0.0"},
- "entrypoints":[{"type":"panel","id":"statemotionKeys","label":{"default":"StateMotion Keys"},"minimumSize":{"width":260,"height":280},"preferredDockedSize":{"width":330,"height":480}}]
+ "entrypoints":[{"type":"panel","id":"statemotionKeys","label":{"default":"StateMotion Keys"},"minimumSize":{"width":260,"height":280},"preferredDockedSize":{"width":640,"height":680}}]
 }

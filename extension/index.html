@@ -1,22 +1,61 @@
-<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-body{margin:0;background:#19191e;color:#ebebf1;font:13px sans-serif;padding:12px;overflow:auto}
-h1{font-size:18px;margin:0 0 10px}#count{color:#b29bff;font-size:12px}
-p{font-size:12px;color:#c6c5d0;line-height:17px;margin:7px 0}
-button{background:#303039;color:#f6f4ff;border:1px solid #44444e;border-radius:5px;padding:7px 4px;min-height:30px;margin:2px;font-size:12px}
-button:hover{background:#474358}button.active{border-color:#ac8afa;background:#483574}
-#search{width:100%;background:#111115;color:white;padding:6px;border-radius:4px;border:1px solid #41414c}
-#library{height:194px;overflow-y:auto;background:#111115;margin-top:8px}
-#library button{text-align:left;padding-left:9px;display:block;width:97%}
-#times{display:flex;flex-direction:row}#times button{flex:1}
-#apply{width:98%;background:#7144df;font-size:13px;font-weight:bold}
-#status{color:#cec4ff}#name{font-weight:bold;margin-top:10px}
+<!doctype html><html><head><meta charset="utf-8"><title>StateMotion Keys</title>
+<style>
+*{box-sizing:border-box}
+body,html{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background-color:#1e1e1f;color:#f3f2f6;font-family:"Segoe UI",sans-serif;font-size:12px}
+div{flex-shrink:0}
+#app,.col{display:flex;flex-direction:column}
+#app{width:100%;height:100%}
+.row{display:flex;flex-direction:row;align-items:center}
+.fill{flex-grow:1;flex-shrink:1;flex-basis:0px;min-width:0;min-height:0}
+#top{height:52px;padding:0 10px;background-color:#18181c;border-bottom:1px solid #343436}
+.action{cursor:pointer;text-align:center;justify-content:center;display:flex;flex-direction:row;align-items:center;border-radius:5px;padding:0 10px;height:28px;color:#e6e5eb;background-color:#323236;margin:0 2px;font-weight:500}
+.action:hover,.nav:hover{background-color:#454549}
+.action:focus,.card:focus{border:1px solid #bc90ff}
+.bar #title{margin-left:7px}.tab{height:35px;width:102px;font-size:14px;font-weight:bold;margin-right:6px;border-radius:7px}
+.active,.active:hover{background-color:#963af2;color:#fff}
+.brand{font-size:12px;font-weight:bold;color:#bbb9c5;margin-right:5px}
+#layout{display:flex;flex-direction:row;align-items:stretch}
+#side{border-right:1px solid #343436;overflow-y:auto;padding-bottom:16px}
+#browse{min-height:0}
+.bar{height:48px;padding:0 10px;border-bottom:1px solid #353538}
+#search{width:100%;height:28px;margin:0;padding:3px 7px;background-color:#151516;color:#efeff1;border:1px solid #3a3a40;border-radius:4px;font-size:12px}
+.tiny{color:#a3a2ad;font-size:11px;font-weight:400}
+.label{color:#a3a2ae;font-size:10px;font-weight:600;margin:16px 10px 7px}
+.nav{height:26px;display:flex;flex-direction:row;align-items:center;padding:0 12px;cursor:pointer}
+.current{background-color:#39393b}
+.line{height:1px;background-color:#343436;margin:0 9px}
+#title{font-size:15px;font-weight:bold;margin-right:7px}
+#cards,#editor{overflow-y:auto;overflow-x:hidden;padding:0 9px 12px}
+.group{height:32px;margin-top:5px;cursor:pointer;padding:0 4px}
+.group .tiny{font-size:10px}
+.card{margin:3px 4px 7px;cursor:pointer;overflow:hidden}
+.art{position:relative;overflow:hidden;border:1px solid #3c3c40;background-color:#242426;border-radius:5px}
+.card:hover .art{border-color:#a881d0}
+.chosen .art{border:2px solid #b16afa}
+.chosen .caption{color:#c998ff}
+.caption{text-align:center;font-size:11px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:16px}
+.tile,.symbol{position:absolute;pointer-events:none}
+.tile{top:0;left:0;width:100%;height:100%}
+.star{position:absolute;right:3px;top:2px;color:#aaa9b2;font-size:14px;width:20px;height:20px;text-align:center;cursor:pointer}
+.starred{color:#ffc964}
+.small{width:27px;height:25px;padding:0;font-size:15px}
+#bottom{padding:7px 10px;background-color:#232325;border-top:1px solid #38383a}
+#status{margin-top:5px;font-size:11px;color:#b8b6c1;line-height:15px}
+#chosen{font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.timing{margin-right:10px}#apply{height:31px;min-width:92px;font-weight:bold}
+#editor{padding:12px 14px}
+#editor .art{margin:10px 0}
+#editor .action{margin:3px}
+#editor .label{margin-left:3px}
+.wrap{display:flex;flex-direction:row;flex-wrap:wrap}
+#editor .tiny{line-height:17px}
 </style></head><body>
-<h1>StateMotion Keys <span id="count"></span></h1>
-<input id="search" type="text" placeholder="Search presets or categories">
-<div id="library"></div>
-<div id="name"></div><p id="description"></p>
-<div id="times"><button id="auto" class="active">Preset</button><button id="short">0.5 s</button><button id="one">1 s</button><button id="two">2 s</button></div>
-<button id="apply">Apply to selected clip</button>
-<p id="status">Select one video clip. Existing animated properties are protected.</p>
-<script src="main.js"></script></body></html>
+<div id="app">
+<div id="top" class="row"></div>
+<div id="layout" class="fill">
+<div id="side"></div>
+<div id="browse" class="col fill"><div class="bar row" id="tools"></div><div id="cards" class="fill"></div></div>
+</div>
+<div id="editor" class="fill"></div>
+<div id="bottom"><div class="row" id="summary"></div><div id="status" role="status">Select a video clip in Premiere to apply a preset.</div></div>
+</div><script src="main.js"></script></body></html>
