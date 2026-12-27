@@ -11,11 +11,13 @@
 
 #include <cstdio>
 #include <cstring>
+#include <new>
 #include <vector>
 
 #include "statemotion_effect.h"
 #include "statemotion_point_default.hpp"
 #include "statemotion_world_pixels.hpp"
+#include "statemotion_commercial_gate.hpp"
 #include "../renderer/frame_render.hpp"
 #include "../renderer/opencl_render.hpp"
 
@@ -34,17 +36,24 @@ About(
     PF_ParamDef *params[],
     PF_LayerDef *output)
 {
+    if (!out_data) return PF_Err_BAD_CALLBACK_PARAM;
     (void)in_data;
     (void)params;
     (void)output;
 
-    ::sprintf(
-        out_data->return_msg,
-        "%s v%d.%d\r%s",
+    std::snprintf(
+        out_data->return_msg, sizeof(out_data->return_msg),
+        "%s v%d.%d.%d\r%s\r%s",
         STR(StrID_Name),
         STATEMOTION_MAJOR_VERSION,
         STATEMOTION_MINOR_VERSION,
-        STR(StrID_Description));
+        STATEMOTION_BUG_VERSION,
+        STR(StrID_Description),
+#if defined(STATEMOTION_COMMERCIAL_LICENSE)
+        "Commercial licensing enabled");
+#else
+        "Development build - not for commercial distribution");
+#endif
 
     return PF_Err_NONE;
 }
@@ -56,12 +65,15 @@ GlobalSetup(
     PF_ParamDef *params[],
     PF_LayerDef *output)
 {
+    if (!out_data) return PF_Err_BAD_CALLBACK_PARAM;
     out_data->my_version = PF_VERSION(
         STATEMOTION_MAJOR_VERSION,
         STATEMOTION_MINOR_VERSION,
         STATEMOTION_BUG_VERSION,
         STATEMOTION_STAGE_VERSION,
         STATEMOTION_BUILD_VERSION);
+
+    statemotion::licensing::initializeCommercialGate();
 
     // No capabilities beyond the mandatory software render are declared.
     out_data->out_flags = 0;
@@ -162,7 +174,10 @@ registerStateMotionParameters(
                 statemotion::point::percentToFixed16_16(center.y));
             def.u.td.x_value = def.u.td.x_dephault = fx;
             def.u.td.y_value = def.u.td.y_dephault = fy;
-            def.u.td.restrict_bounds = TRUE;
+            // StateMotion presets intentionally position clips outside the
+            // visible frame; pivots may also be outside the source bounds.
+            // The saved point IDs, defaults and native type stay unchanged.
+            def.u.td.restrict_bounds = FALSE;
         } else if (::strcmp(nativeType, "CHECKBOX") == 0) {
             def.param_type = PF_Param_CHECKBOX;
             def.flags = static_cast<PF_ParamFlags>(timeFlag | oldFlag);
@@ -197,6 +212,7 @@ ParamsSetup(
     PF_ParamDef *params[],
     PF_LayerDef *output)
 {
+    if (!in_data || !out_data) return PF_Err_BAD_CALLBACK_PARAM;
     PF_Err err = PF_Err_NONE;
 
     // Custom StateMotion parameters are registered after the SDK-mandated input
@@ -254,25 +270,6 @@ smPixelsToWorld(const std::vector<statemotion::Pixel> &in, PF_EffectWorld *world
         static_cast<std::ptrdiff_t>(world->rowbytes), smWorldDepth(world));
 }
 
-// Safe identity copy respecting per-world rowbytes. Copies only the overlapping
-// region so a src/dst dimension or stride mismatch can never over-read/write.
-static void
-smIdentityCopy(const PF_EffectWorld *src, PF_EffectWorld *dst)
-{
-    const int w = src->width < dst->width ? src->width : dst->width;
-    const int h = src->height < dst->height ? src->height : dst->height;
-    const A_long srb = src->rowbytes;
-    const A_long drb = dst->rowbytes;
-    const size_t bpp = statemotion::world::bytesPerPixel(smWorldDepth(dst));
-    const size_t bytesPerRow = static_cast<size_t>(w) * bpp;
-    for (int y = 0; y < h; ++y) {
-
-        const char *s = reinterpret_cast<const char *>(src->data) + static_cast<ptrdiff_t>(y) * srb;
-        char *d = reinterpret_cast<char *>(dst->data) + static_cast<ptrdiff_t>(y) * drb;
-        ::memcpy(d, s, bytesPerRow);
-    }
-}
-
 static PF_Err
 Render(
     PF_InData   *in_data,
@@ -282,10 +279,16 @@ Render(
 {
     PF_Err err = PF_Err_NONE;
 
-    if (!in_data || !output || !params) return PF_Err_BAD_CALLBACK_PARAM;
+    if (!in_data || !out_data || !output || !params || !params[STATEMOTION_INPUT]) return PF_Err_BAD_CALLBACK_PARAM;
+    // The SDK supplies the registered parameter array for Render; validate
+    // every expected definition pointer before reading native union fields.
+    for (size_t i = 0; i < sizeof(statemotion::contract::kBindings) / sizeof(statemotion::contract::kBindings[0]); ++i)
+        if (!params[STATEMOTION_INPUT + 1 + i]) return PF_Err_BAD_CALLBACK_PARAM;
     PF_EffectWorld *src = &params[STATEMOTION_INPUT]->u.ld;
     PF_EffectWorld *dst = output;
-    if (!src->data || !dst->data) return PF_Err_BAD_CALLBACK_PARAM;
+    if (!statemotion::world::validWorld(src->data, src->width, src->height, src->rowbytes, smWorldDepth(src)) ||
+        !statemotion::world::validWorld(dst->data, dst->width, dst->height, dst->rowbytes, smWorldDepth(dst)))
+        return PF_Err_BAD_CALLBACK_PARAM;
 
     const int W = output->width;
     const int H = output->height;
@@ -294,7 +297,7 @@ Render(
 
     // 1. Read registered params by disk ID (runtime index resolved via smParamIndex).
     #define SM_RD(did) params[smParamIndex(statemotion::ids::did)]
-    const int bindingRevision = static_cast<int>(SM_RD(kContractBindingRevision)->u.fs_d.value);
+    const int bindingRevision = statemotion::raster::boundedSliderInt(SM_RD(kContractBindingRevision)->u.fs_d.value, 1, 9999, 1);
     const int modeIdx = static_cast<int>(SM_RD(kTransitionMode)->u.pd.value);
     const int alignIdx = static_cast<int>(SM_RD(kTransitionAlignment)->u.pd.value);
     const double dur = SM_RD(kTransitionDurationSeconds)->u.fs_d.value;
@@ -372,7 +375,7 @@ Render(
     // 1e. Read motion blur parameters.
     const bool mblurEnabled = SM_RD(kMotionBlurEnabled)->u.bd.value;
     const double mblurAngle = SM_RD(kMotionBlurShutterAngle)->u.fs_d.value;
-    const int mblurSamplesRaw = static_cast<int>(SM_RD(kMotionBlurSamples)->u.fs_d.value);
+    const int mblurSamplesRaw = statemotion::raster::boundedSliderInt(SM_RD(kMotionBlurSamples)->u.fs_d.value, 1, 64, 1);
     // Enforce 2..64 range for samples if enabled
     const int mblurSamples = (mblurEnabled && mblurSamplesRaw >= 2) ? (mblurSamplesRaw < 64 ? mblurSamplesRaw : 64) : 1;
 
@@ -415,7 +418,12 @@ Render(
         statemotion::native::modeFromPopup(modeIdx,bindingRevision),statemotion::native::alignmentFromPopup(alignIdx,bindingRevision),
         dur,delay,manual,static_cast<statemotion::EasingMode>(statemotion::native::popupValue(easingIdx,7,bindingRevision)),
         {cx1,cy1,cx2,cy2,springFreq,springDamp,springVel,bounceCount,bounceHDecay,bounceTDecay,bounceHang,anticipation,overshoot});
-    if(!statemotion::evaluateProgress(frame.progress).ok){smIdentityCopy(src,dst);return err;}
+    if (!statemotion::evaluateProgress(frame.progress).ok) {
+        statemotion::world::identityPixels(srcPix, SW, SH, dstPix, W, H);
+        statemotion::licensing::enforceRenderEntitlement(dstPix, W, H);
+        smPixelsToWorld(dstPix, dst);
+        return err;
+    }
     frame.sampleCount=mblurEnabled?mblurSamples:1;
     frame.shutterSeconds=(mblurEnabled&&in_data->time_scale>0)?
         static_cast<double>(in_data->time_step)/in_data->time_scale*(mblurAngle/360.0):0;
@@ -456,9 +464,13 @@ Render(
     fxB.glowEnabled=glowEnB;
     fxB.glowAmount=(glowAmountB/100.0);
     fxB.glowRadius=glowRadiusB;
-    if (!statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H))
-        statemotion::renderFrame(frame,sample,&ctx,W,H,dstPix.data());
+    if (!statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H)) {
+        // Source pixels have been copied into an immutable private vector;
+        // workers never use Adobe host callbacks or outlive Render.
+        statemotion::renderFrame(frame,sample,&ctx,W,H,dstPix.data(),{true,4,256*1024});
+    }
 
+    statemotion::licensing::enforceRenderEntitlement(dstPix, W, H);
     smPixelsToWorld(dstPix, dst);
 
     (void)out_data;
@@ -477,6 +489,7 @@ EntryPointFunc(
 {
     PF_Err err = PF_Err_NONE;
 
+    try {
     switch (cmd) {
     case PF_Cmd_ABOUT:
         err = About(in_data, out_data, params, output);
@@ -485,6 +498,7 @@ EntryPointFunc(
         err = GlobalSetup(in_data, out_data, params, output);
         break;
     case PF_Cmd_GLOBAL_SETDOWN:
+        statemotion::licensing::clearCommercialGate();
         statemotion::compute::shutdown();
         break;
     case PF_Cmd_PARAMS_SETUP:
@@ -496,6 +510,14 @@ EntryPointFunc(
     default:
         // Unknown/unhandled commands return the SDK's normal success result.
         break;
+    }
+
+    } catch (const std::bad_alloc &) {
+        return PF_Err_OUT_OF_MEMORY;
+    } catch (...) {
+        // No C++ exception may escape the Adobe C entry point. Do not return
+        // success with unrendered pixels, especially during export.
+        return PF_Err_INTERNAL_STRUCT_DAMAGED;
     }
 
     return err;

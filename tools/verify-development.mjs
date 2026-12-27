@@ -21,21 +21,31 @@ export function verifyDevelopment(){
  check('contract-tests',process.execPath,['tools/generate-contract.test.js']);
  check('typescript-progress',process.execPath,['--experimental-transform-types','src/statemotion/progress/progressEngine.test.ts']);
  const native=['src/statemotion/renderer','src/statemotion/progress','src/statemotion/adobe'].flatMap(suites);
+ native.push('qa/native-world-regression.cpp');
  if(!native.length)throw Error('No native test suites discovered');
  for(const source of native){
   const name=path.basename(source,'.cpp'),binary=path.join(bin,name+(process.platform==='win32'?'.exe':''));
-  check('build-'+name,process.env.CXX||'g++',['-std=c++17','-O2','-I','src/statemotion/renderer','-I','src/statemotion/progress','-I','src/statemotion/adobe','-I','shared/generated',source,'src/statemotion/renderer/transform_render.cpp','src/statemotion/progress/progress_engine.cpp','src/statemotion/progress/easing.cpp','-o',binary]);
+  const linkerArgs=process.platform==='linux'?['-pthread','-ldl']:['-pthread'];
+  check('build-'+name,process.env.CXX||'g++',['-std=c++17','-O2','-I','src/statemotion/renderer','-I','src/statemotion/progress','-I','src/statemotion/adobe','-I','shared/generated',source,'src/statemotion/renderer/transform_render.cpp','src/statemotion/progress/progress_engine.cpp','src/statemotion/progress/easing.cpp','-o',binary,...linkerArgs]);
   check(name,binary,[]);
  }
- const npm=process.platform==='win32'?'npm.cmd':'npm',panel=path.join(root,'src/statemotion/panel');
- check('panel-typecheck',npm,['run','typecheck'],{cwd:panel});
- const output=check('panel-tests',npm,['test'],{cwd:panel});
+ check('exhaustive-bundled-preset-quality',process.execPath,['--experimental-transform-types','tools/quality/verify-presets.ts']);
+ const panel=path.join(root,'src/statemotion/panel');
+ // Invoke the same package-script entrypoints through Node directly. Windows
+ // cannot reliably execute .cmd wrappers with shell:false; never interpolate
+ // shell commands or alter package scripts just to make host checks pass.
+ check('panel-typecheck',process.execPath,['node_modules/typescript/bin/tsc','--noEmit'],{cwd:panel});
+ const output=check('panel-tests',process.execPath,['tools/run-panel-tests.mjs'],{cwd:panel});
  const count=Number(output.match(/ALL TEST SUITES PASSED \((\d+)\)/)?.[1]);if(!count)throw Error('Panel tests did not report completed nonzero suites');
- check('panel-build',npm,['run','build'],{cwd:panel});
+ check('panel-build',process.execPath,['tools/build-panel.mjs'],{cwd:panel});
  check('package-tests',process.execPath,['tools/package-panel.test.mjs']);
  check('verification-runner-tests',process.execPath,['tools/verify-development.test.mjs']);
  check('native-build-runner-tests',process.execPath,['tools/build-native.test.mjs']);
  check('generation-commands',process.execPath,['tools/generation-commands.test.mjs']);
+ check('host-acceptance-evidence-contract',process.execPath,['qa/host-acceptance.test.mjs']);
+ check('licensing-backend-tests',process.execPath,['--test','licensing/tests/service.test.mjs']);
+ check('native-offline-license-tests',process.execPath,['licensing/scripts/test-native.mjs']);
+ check('distribution-policy-tests',process.env.PYTHON||'python3',['-B','tools/distribution/test_release.py','PolicyTests','-v']);
  const project=readFileSync(path.join(root,'src/statemotion/adobe/statemotion_effect.vcxproj'),'utf8');
  const sources=[...project.matchAll(/<ClCompile Include="([^"]+)"/g)].map(match=>match[1]);
  if(new Set(sources).size!==sources.length)throw Error('Duplicate native MSBuild source entries');

@@ -56,8 +56,8 @@ export class MotionPreview {
    const start=Date.now();
    const tick=()=>{
     const elapsed=Date.now()-start;
-    if(elapsed>=1450||button.isConnected===false){this.stop();return;}
-    show(Math.min(1,elapsed/1200));
+    if((elapsed>=1450&&!hovering)||button.isConnected===false||document.hidden){this.stop();return;}
+    show(Math.min(1,(hovering?elapsed%1450:elapsed)/1200));
     timer=setTimeout(tick,33);
    };
    tick();

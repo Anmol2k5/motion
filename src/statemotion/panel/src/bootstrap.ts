@@ -4,6 +4,8 @@ import {LibraryView} from './ui/library.ts';
 import {InspectorView} from './ui/inspector.ts';
 import {ManageView} from './ui/manage.ts';
 import {DiagnosticsView} from './ui/diagnosticsView.ts';
+import {LicenseCenterView} from './ui/licenseCenter.ts';
+import type {LicenseController} from './licensing/licenseController.ts';
 import {EXPECTED_MATCH_NAME,type DiagnosticInput} from './domain/diagnostics.ts';
 import {checkCompatibility,CompatLevel} from './domain/compatibility.ts';
 import {toggleFavorite} from './domain/favorites.ts';
@@ -12,8 +14,8 @@ import {BUNDLED_PRESETS} from './starter/bundledPresets.ts';
 import type {PresetRepository,LibraryModel} from './domain/presetStorage.ts';
 import type {PremiereAdapter,ApplyReport} from './host/premiereAdapter.ts';
 import type {UserInteraction} from './host/userInteraction.ts';
-export interface PanelDependencies {repo:PresetRepository;adapter:PremiereAdapter;interaction:UserInteraction;}
-export async function startPanel(app:HTMLElement,{repo,adapter,interaction}:PanelDependencies):Promise<void>{
+export interface PanelDependencies {repo:PresetRepository;adapter:PremiereAdapter;interaction:UserInteraction;licenseController?:LicenseController;}
+export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licenseController}:PanelDependencies):Promise<void>{
  clear(app);await repo.init();await repo.installBundled(BUNDLED_PRESETS);
  let selectionCount=0,selectionRequest=0;
  const diagnostic:DiagnosticInput={effectMatchName:EXPECTED_MATCH_NAME,selectionCount:0,contractStatus:'unknown',lastOperation:'none'};
@@ -29,7 +31,7 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction}:Pane
   const preset=buildUserPresetFromConfig(await adapter.readState(clip),await adapter.getContract(clip));
   await repo.create({...preset,name:name.trim()});record({applied:[clip.clipId],failed:[],skipped:[],reasons:{}},'Capture preset');
  };
- const inspector=new InspectorView(adapter,{promptName:initial=>interaction.prompt('Preset name',initial),confirmRemoval:()=>interaction.confirm('Remove StateMotion from selected clips?'),onOperation:report=>record(report,'Inspector')});inspector.setRepository(repo);
+ const inspector=new InspectorView(adapter,{promptName:initial=>interaction.prompt('Preset name',initial),confirmRemoval:()=>interaction.confirm('Remove StateMotion from selected clips?'),confirmReset:()=>interaction.confirm('Reset StateMotion parameters on selected compatible clips to defaults?'),onOperation:report=>record(report,'Inspector')});inspector.setRepository(repo);
  const libraryView=new LibraryView(repo,getLibrary,{
   onCapture:capture,
   getSelectionCount:async()=>{const selection=await adapter.detectSelection();return selection.supported.length+selection.unsupported.length;},
@@ -46,19 +48,22 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction}:Pane
  });
  const manage=new ManageView(repo,getLibrary,()=>{},interaction,capture);
  const diagnostics=new DiagnosticsView(()=>({...diagnostic}));
+ const license=new LicenseCenterView(licenseController,message=>interaction.confirm(message));
  const tabBar=el('div',{class:'sm-tabs',role:'tablist','aria-label':'StateMotion views'}),views=el('div',{class:'sm-view'});app.append(tabBar,views);
  const router=new ViewRouter(views,()=>{diagnostic.lastErrorCode='ViewLoadFailed';});
  const tabs=[{id:'library',label:'Presets',render:(target:HTMLElement)=>libraryView.render(target)},
   {id:'inspector',label:'Manage',render:(target:HTMLElement)=>inspector.render(target)},
   {id:'manage',label:'Organize',render:(target:HTMLElement)=>manage.render(target)},
-  {id:'diagnostics',label:'About',render:(target:HTMLElement)=>diagnostics.render(target)}];
+  {id:'diagnostics',label:'About',render:(target:HTMLElement)=>diagnostics.render(target)},
+  {id:'license',label:'License',independent:true,render:(target:HTMLElement)=>license.render(target)}];
  const buttons:HTMLButtonElement[]=[];
  const selectTab=async(index:number)=>{
-  inspector.dispose();
+  inspector.dispose();libraryView.dispose();license.dispose();
   const request=++selectionRequest;
   buttons.forEach((button,i)=>{button.setAttribute('aria-selected',String(i===index));button.tabIndex=i===index?0:-1;});
   await router.show(async target=>{
    target.id='sm-panel-'+tabs[index].id;target.setAttribute('aria-labelledby','sm-tab-'+tabs[index].id);
+   if(tabs[index].independent){await tabs[index].render(target);return;}
    const detection=await adapter.detectSelection(),clips=[...detection.supported,...detection.unsupported];
    const compatibility=clips.length?checkCompatibility(await adapter.getContract(clips[0])):null;
    if(request!==selectionRequest)return;

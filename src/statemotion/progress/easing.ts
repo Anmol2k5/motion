@@ -80,12 +80,16 @@ export function evaluateEasing(mode:EasingMode,curve:EasingCurve,linear:number):
   if(!finite(linear))return 0;
   const a=Number.isFinite(curve.anticipation)?clamp01(curve.anticipation!):0;
   const b=Number.isFinite(curve.overshoot)?clamp01(curve.overshoot!):0;
-  if(!a&&!b)return baseEasing(mode,curve,linear);
-  const x=clamp01(linear),start=a>0?1/6:0,end=b>0?5/6:1;
+  const x=clamp01(linear);
+  if(x<=0||x>=1)return x;
+  const safeBase=(q:number)=>{const result=baseEasing(mode,curve,q);return finite(result)?result:q;};
+  if(!a&&!b)return safeBase(x);
+  const start=a>0?1/6:0,end=b>0?5/6:1;
   const smooth=(t:number)=>t*t*(3-2*t);
   if(x<start)return -a*smooth(x/start);
   if(x>end)return 1+b*smooth((1-x)/(1-end));
-  return (1+a+b)*baseEasing(mode,curve,(x-start)/(end-start))-a;
+  const q=(x-start)/(end-start),result=(1+a+b)*safeBase(q)-a;
+  return finite(result)?result:q;
 }
 
 function baseEasing(
@@ -108,11 +112,15 @@ function baseEasing(
     case EasingMode.EASE_IN_OUT:
       return x * x * (3 - 2 * x);
     case EasingMode.CUSTOM: {
-      if (!Number.isFinite(curve.x1) || !Number.isFinite(curve.x2) || !Number.isFinite(curve.y1) || !Number.isFinite(curve.y2)) return x;
+      if ([curve.x1,curve.x2,curve.y1,curve.y2].some(v=>!finite(v)||v<0||v>1)) return x;
       const t = solveBezierT(x, curve.x1, curve.x2);
       return clamp01(bezierY(t, curve.y1, curve.y2));
     }
     case EasingMode.SPRING: {
+      // Preserve optional legacy-default inputs, but malformed supplied
+      // values fall back exactly as the C++ implementation does.
+      if ([curve.springFrequency,curve.springDamping,curve.springInitialVelocity]
+        .some(v=>v!==undefined&&!finite(v))) return x;
       if (x <= 0.0) return 0.0;
       if (x >= 1.0) return 1.0;
       

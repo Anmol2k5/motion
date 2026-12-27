@@ -1,0 +1,103 @@
+{
+  "kind": "physical-windows-host",
+  "source": {
+    "commit": "REPLACE_WITH_CLEAN_TESTED_COMMIT",
+    "dirty": false
+  },
+  "nativeSha256": "REPLACE_WITH_EXACT_FINAL_AEX_SHA256",
+  "panelSha256": "REPLACE_WITH_EXACT_UDT_CCX_SHA256",
+  "activationSha256": "REPLACE_WITH_EXACT_SIGNED_ACTIVATION_EXE_SHA256",
+  "installerSha256": "REPLACE_WITH_EXACT_SIGNED_INSTALLER_SHA256",
+  "gates": {
+    "premiere-load-effect": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "actual-panel-install": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "native-parameter-roundtrip": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "old-project-save-reopen": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "new-project-save-reopen": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "ae-videofilter-11": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "premiere-playback-scrub": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "premiere-export": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "media-encoder-export": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "cpu-fallback": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "nvidia-cuda-render": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "amd-opencl-render": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "alpha-formats": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "undo-redo": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "multi-instance": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "licensing-activation-offline-revocation": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "clean-windows-install-upgrade-uninstall": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    },
+    "crash-stability": {
+      "status": "NOT_YET_TESTED",
+      "operator": "",
+      "evidence": ""
+    }
+  }
+}

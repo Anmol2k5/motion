@@ -21,11 +21,15 @@ static void check(bool ok, const char *name)
 // Mirrors the SDK PF_VERSION packing shape used in GlobalSetup.
 static long packVersion(int major, int minor, int bug, int stage, int build)
 {
-    return ((major & 0xff) << 24) |
-           ((minor & 0xff) << 16) |
-           ((bug   & 0xff) << 8)  |
-           ((stage & 0xff) << 4)  |
-           (build & 0x0f);
+    // Verified against the actual official Windows Effect SDK AE_Effect.h:
+    // build 9 bits, stage 2, bugfix 4, subversion 4, low major 3.
+    // This mirrors the supported low-major (<8) encoding, not arbitrary
+    // future SDK version encodings.
+    return ((major & 0x07) << 19) |
+           ((minor & 0x0f) << 15) |
+           ((bug   & 0x0f) << 11) |
+           ((stage & 0x03) << 9) |
+           (build & 0x1ff);
 }
 
 int main()
@@ -50,11 +54,12 @@ int main()
     check(std::strstr(kDisplayName, "Adobe") == nullptr,
           "display name does not imply Adobe endorsement");
 
-    // Internal development version 0.1.0-dev -> PF_VERSION(0,1,0,DEVELOP,0).
-    const long packed = packVersion(0, 1, 0, 0, 0);
-    check(packed == 0x00010000, "version 0.1.0 packs to 0x00010000");
-    check(((packed >> 24) & 0xff) == 0, "packed major == 0");
-    check(((packed >> 16) & 0xff) == 1, "packed minor == 1");
+    // Internal development version 0.1.1-dev.
+    const long packed = packVersion(0, 1, 1, 0, 0);
+    check(packed == 34816, "version 0.1.1 DEVELOPMENT packs to 0x8800");
+    check(((packed >> 19) & 0x07) == 0, "packed major == 0");
+    check(((packed >> 15) & 0x0f) == 1, "packed minor == 1");
+    check(((packed >> 11) & 0x0f) == 1, "packed patch == 1");
 
     std::printf("\n%s: %d failures\n",
                 g_failures ? "FAILED" : "ALL PASSED", g_failures);

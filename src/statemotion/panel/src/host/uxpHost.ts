@@ -7,7 +7,15 @@ import { toNative, toCanonical } from './valueConversion.ts';
 import { BINDINGS, getBinding } from '../../../../../shared/generated/parameterBindings.ts';
 
 const MATCH_NAME = 'AE.io.github.anmol2k5.statemotion.effect';
-type Runtime = Pick<premierepro, 'Project' | 'VideoFilterFactory' | 'PointF' | 'Color'> & Partial<Pick<premierepro,'Constants'|'TrackItemSelection'>>;
+type Runtime = Pick<premierepro, 'Project' | 'VideoFilterFactory' | 'PointF' | 'Color'> & Partial<Pick<premierepro,'Constants'|'TrackItemSelection'|'EventManager'>>;
+
+type Project = NonNullable<Awaited<ReturnType<Runtime['Project']['getActiveProject']>>>;
+type ActionFactory=()=>unknown;
+function sameProject(a:Project,b:Project){
+ if(a===b)return true;
+ const key=(p:Project)=>p.guid===undefined?'':String(p.guid);
+ const id=key(a);return id!==''&&id!=='[object Object]'&&id===key(b);
+}
 
 function loadRuntime(): Runtime {
   const runtime = (globalThis as any).require?.('premierepro');
@@ -18,12 +26,30 @@ function loadRuntime(): Runtime {
 export class UxpHostBridge implements HostBridge {
   private readonly items = new Map<string, any>();
   private readonly ids = new WeakMap<object, string>();
+  private readonly effectIds=new WeakMap<object,string>();
+  private nextEffectId=1;
   private nextId = 1;
-  private pendingActions: any[] | null = null;
+  private pendingActions: ActionFactory[] | null = null;
+  private pendingProject:Project|null=null;
   private pendingLabel = '';
   private readonly pendingEffects = new Map<string, any>();
 
   constructor(private readonly ppro: Runtime = loadRuntime()) {}
+
+  watchChanges(listener:()=>void):()=>void {
+    const {EventManager,Constants}=this.ppro;
+    if(!EventManager?.addGlobalEventListener||!EventManager.removeGlobalEventListener||!Constants)return ()=>{};
+    const sequence=Constants.SequenceEvent,project=Constants.ProjectEvent;
+    const desired=[sequence?.SELECTION_CHANGED,sequence?.ACTIVATED,sequence?.CLOSED,project?.ACTIVATED,project?.CLOSED,project?.DIRTY];
+    const bound:Parameters<typeof EventManager.addGlobalEventListener>[0][]=[];
+    let active=true;
+    const handler=()=>{if(active)listener();};
+    for(const event of new Set(desired)){
+      if(event===undefined||event===null)continue;
+      try{EventManager.addGlobalEventListener(event,handler);bound.push(event);}catch{/* host version fallback: explicit Refresh stays available */}
+    }
+    return ()=>{active=false;for(const event of bound)try{EventManager.removeGlobalEventListener(event,handler);}catch{/* inactive handler remains inert */}};
+  }
 
   async getSelection(): Promise<ClipRef[]> {
     const project = await this.ppro.Project.getActiveProject();
@@ -71,7 +97,9 @@ export class UxpHostBridge implements HostBridge {
   }
 
   async hasStateMotionEffect(clip: ClipRef): Promise<boolean> {
-    return (await this.findEffect(clip)) !== null;
+    if(this.pendingEffects.has(clip.clipId)&&!clip.effectId)return true;
+    const entries=await this.effectsOn(clip);
+    return clip.effectId?entries.some(e=>this.effectId(e)===clip.effectId):entries.length>0;
   }
 
   async getContract(clip: ClipRef): Promise<CompatibleContract | null> {
@@ -116,33 +144,61 @@ export class UxpHostBridge implements HostBridge {
     const effect = await this.findEffect(clip);
     const index = effect ? this.paramIndex(effect,binding.wireName) : undefined;
     if (!effect || index === undefined) throw new Error(`Cannot resolve parameter ${logicalId}`);
-    const param = effect.getParam(index);
+    const chain=await this.resolveClip(clip)?.getComponentChain();
+    if(!chain)throw new Error('Effect chain unavailable');
+    const fence=this.chainFence(chain);
     let native = this.marshalNative(toNative(logicalId, value, binding));
     if(binding.nativeType==='COLOR'){
       if(typeof value!=='string'||!/^#[a-f0-9]{6}$/i.test(value)||!this.ppro.Color)throw new Error('Unsupported color');
       native=new (this.ppro.Color as any)(parseInt(value.slice(1,3),16)/255,parseInt(value.slice(3,5),16)/255,parseInt(value.slice(5,7),16)/255,1);
     }
-    await this.addAction(param.createSetValueAction(param.createKeyframe(native)), 'StateMotion: edit parameter');
+    await this.addAction(()=>{
+      fence();
+      const current=this.paramIndex(effect,binding.wireName);
+      if(current===undefined)throw new Error('Required parameter changed');
+      const param=effect.getParam(current);
+      return param.createSetValueAction(param.createKeyframe(native));
+    }, 'StateMotion: edit parameter');
   }
 
   async beginUndo(label: string): Promise<void> {
     if (this.pendingActions) throw new Error('Nested Premiere transaction');
+    const project=await this.ppro.Project.getActiveProject();
+    if(!project||typeof project.lockedAccess!=='function')throw new Error('Premiere project lock unavailable');
     this.pendingActions = [];
+    this.pendingProject=project;
     this.pendingLabel = label;
   }
 
   async endUndo(): Promise<void> {
     const actions = this.pendingActions ?? [];
     const label = this.pendingLabel;
+    const expected=this.pendingProject;
     this.pendingActions = null;
+    this.pendingProject=null;
     this.pendingLabel = '';
     this.pendingEffects.clear();
     if (!actions.length) return;
     const project = await this.ppro.Project.getActiveProject();
-    const ok = project.executeTransaction((compound: any) => {
-      for (const action of actions) if(!compound.addAction(action))throw new Error('Premiere rejected an action');
-    }, label);
-    if (!ok) throw new Error('Premiere transaction failed');
+    if(!project||!expected||!sameProject(expected,project))throw new Error('Active project changed');
+    this.commitLocked(project,actions,label);
+  }
+
+  private commitLocked(project:Project,factories:ActionFactory[],label:string){
+    if(typeof project.lockedAccess!=='function')throw new Error('Premiere project lock unavailable');
+    let entered=false,ok=false;
+    // Premiere 26.3 explicitly requires *creation and use* of Actions under
+    // the same synchronous project lock. No async awaits inside this callback.
+    project.lockedAccess(()=>{
+      if(entered)throw new Error('Premiere repeated a project lock callback');
+      entered=true;
+      const actions=factories.map(create=>create());
+      if(actions.some(action=>!action))throw new Error('Premiere failed to create an action');
+      ok=project.executeTransaction(compound=>{
+        for(const action of actions)if(!compound.addAction(action as never))throw new Error('Premiere rejected an action');
+      },label);
+    });
+    if(!entered||!ok)throw new Error('Premiere transaction failed');
   }
 
   async applyEffect(clip: ClipRef): Promise<void> {
@@ -151,7 +207,8 @@ export class UxpHostBridge implements HostBridge {
     const chain = await item.getComponentChain();
     const effect = await this.ppro.VideoFilterFactory.createComponent(MATCH_NAME);
     this.pendingEffects.set(clip.clipId, effect);
-    await this.addAction(chain.createAppendComponentAction(effect), 'StateMotion: add effect');
+    const fence=this.chainFence(chain);
+    await this.addAction(()=>{fence();return chain.createAppendComponentAction(effect);}, 'StateMotion: add effect');
   }
 
   async removeEffect(clip: ClipRef): Promise<void> {
@@ -160,18 +217,19 @@ export class UxpHostBridge implements HostBridge {
     const item = this.resolveClip(clip);
     if (!item) throw new Error('Selected clip is no longer available');
     const chain = await item.getComponentChain();
-    await this.addAction(chain.createRemoveComponentAction(effect), 'StateMotion: remove effect');
+    const fence=this.chainFence(chain);
+    await this.addAction(()=>{fence();return chain.createRemoveComponentAction(effect);}, 'StateMotion: remove effect');
     this.pendingEffects.delete(clip.clipId);
   }
 
-  private async addAction(action: any, label: string): Promise<void> {
+  private async addAction(factory: ActionFactory, label: string): Promise<void> {
     if (this.pendingActions) {
-      this.pendingActions.push(action);
+      this.pendingActions.push(factory);
       return;
     }
     const project = await this.ppro.Project.getActiveProject();
-    const ok = project.executeTransaction((compound: any) => compound.addAction(action), label);
-    if (!ok) throw new Error('Premiere transaction failed');
+    if(!project)throw new Error('Active project unavailable');
+    this.commitLocked(project,[factory],label);
   }
 
   private remember(item: object): string {
@@ -185,17 +243,40 @@ export class UxpHostBridge implements HostBridge {
     return this.items.get(clip.clipId) ?? null;
   }
 
+  private chainFence(chain:any):()=>void {
+    const count=chain.getComponentCount();
+    const components=Array.from({length:count},(_,index)=>chain.getComponentAtIndex(index));
+    return ()=>{
+      if(chain.getComponentCount()!==count||components.some((component,index)=>chain.getComponentAtIndex(index)!==component))
+        throw new Error('Effect chain changed before commit');
+    };
+  }
+  private effectId(effect:object):string{
+    let id=this.effectIds.get(effect);
+    if(!id){id='instance-'+this.nextEffectId++;this.effectIds.set(effect,id);}
+    return id;
+  }
+  private async effectsOn(clip:ClipRef):Promise<any[]>{
+    const item=this.resolveClip(clip);
+    if(!item)return [];
+    const chain=await item.getComponentChain(),matched:any[]=[];
+    for(let i=0;i<chain.getComponentCount();i++){
+      const component=chain.getComponentAtIndex(i);
+      if(await component.getMatchName()===MATCH_NAME)matched.push(component);
+    }
+    return matched;
+  }
+  async effectInstances(clip:ClipRef):Promise<ClipRef[]>{
+    return (await this.effectsOn(clip)).map(effect=>({clipId:clip.clipId,effectId:this.effectId(effect)}));
+  }
   private async findEffect(clip: ClipRef): Promise<any> {
     const pending = this.pendingEffects.get(clip.clipId);
-    if (pending) return pending;
-    const item = this.resolveClip(clip);
-    if (!item) return null;
-    const chain = await item.getComponentChain();
-    for (let i = 0; i < chain.getComponentCount(); i++) {
-      const component = chain.getComponentAtIndex(i);
-      if (await component.getMatchName() === MATCH_NAME) return component;
-    }
-    return null;
+    if (pending&&!clip.effectId) return pending;
+    const matched=await this.effectsOn(clip);
+    if(clip.effectId)return matched.find(effect=>this.effectId(effect)===clip.effectId)??null;
+    // Without an explicit instance choice, refuse ambiguity rather than write
+    // the first of multiple instances. Insertion uses hasStateMotionEffect.
+    return matched.length===1?matched[0]:null;
   }
 
   private paramIndex(effect:any, wireName:string):number|undefined {
@@ -203,7 +284,7 @@ export class UxpHostBridge implements HostBridge {
     for(let i=0;i<effect.getParamCount();i++)if(effect.getParam(i).displayName===wireName)matches.push(i);
     return matches.length===1?matches[0]:undefined;
   }
-  async cancelUndo():Promise<void>{this.pendingActions=null;this.pendingLabel='';this.pendingEffects.clear();}
+  async cancelUndo():Promise<void>{this.pendingActions=null;this.pendingProject=null;this.pendingLabel='';this.pendingEffects.clear();}
   private async readParamNumber(effect: any, index: number|undefined): Promise<number> {
     if(index===undefined)throw new Error('Cannot resolve contract metadata');
     const keyframe = await effect.getParam(index).getStartValue();

@@ -5,6 +5,7 @@
 #include "transform_render.h"      // RendererTransformState
 
 #include <algorithm>
+#include <cmath>
 
 namespace statemotion { namespace raster {
 
@@ -23,7 +24,15 @@ inline double byteToUnit(unsigned char value) {
 }
 
 inline unsigned char unitToByte(double value) {
+    if (std::isnan(value)) return 0;
     return static_cast<unsigned char>(std::clamp(value, 0.0, 1.0) * 255.0 + 0.5);
+}
+
+// Bound host slider values before converting to an integer. A corrupt
+// project or provider-supplied non-finite value must not cause C++ float-cast UB.
+inline int boundedSliderInt(double value, int minimum, int maximum, int fallback) noexcept {
+    if (!std::isfinite(value)) return fallback;
+    return static_cast<int>((std::clamp)(value, static_cast<double>(minimum), static_cast<double>(maximum)));
 }
 
 // Convert the FINAL interpolated canonical transform into renderer-native units.

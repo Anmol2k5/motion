@@ -2,7 +2,7 @@
 // Run: node --experimental-transform-types src/statemotion/panel/src/preview/previewCard.test.ts
 
 import assert from 'node:assert';
-import { renderPreviewSvg, describePresetMotion } from './previewCard.ts';
+import { renderPreviewSvg, describePresetMotion,createMotionSample } from './previewCard.ts';
 
 let passed = 0;
 function pass(name: string) { console.log(`PASS  ${name}`); passed++; }
@@ -49,3 +49,9 @@ const canonical=renderPreviewSvg({name:'Canonical',parameters:{'transform.scaleX
 assert.ok(canonical.includes('opacity="1.00"'),'canonical unit opacity must remain opaque');
 assert.ok(canonical.includes('rotate(90)'),'radians convert to display degrees');
 assert.ok(canonical.includes('width="34"'),'canonical scale 1 is full size');
+
+const anchored={name:'Anchored',parameters:{'transform.anchor.a':{x:.5,y:.5},'transform.anchor.b':{x:0,y:1},'transform.scaleX.b':2,'transform.scaleY.b':1}};
+assert.ok(renderPreviewSvg(anchored as any).includes('translate(34 -17)'));
+assert.ok(createMotionSample(anchored as any)(1,1).transform.endsWith('translate(17 -17)'));
+assert.ok(!createMotionSample(anchored as any)(0,0).transform.includes('translate(0 0)'));
+console.log('PASS endpoint and animated schematic thumbnails account for non-center anchor');

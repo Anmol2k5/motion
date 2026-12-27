@@ -1,0 +1,308 @@
+"""Synthetic release-policy fixtures only; no Adobe/Windows execution.
+
+Tests create deliberately non-loadable PE files and toy panel ZIPs in temp dirs.
+They exercise actual release CLI validation, not native host certification.
+"""
+from __future__ import annotations
+import argparse
+import copy
+import io
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+import release
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = Path(release.__file__)
+
+
+def fake_native():
+    data = bytearray(513)  # misaligned to exercise Authenticode padding case
+    data[:2] = b'MZ'
+    struct.pack_into('<I',data,60,64)
+    data[64:68] = b'PE\0\0'
+    struct.pack_into('<HHIIIHH',data,68,0x8664,1,0,0,0,240,0x2002)
+    start=88
+    struct.pack_into('<H',data,start,0x20b)
+    struct.pack_into('<I',data,start+108,16)
+    section=start+240
+    struct.pack_into('<II',data,section+16,8,512)
+    # 513-byte initial file has 1 raw byte; correct declared bounds (one byte).
+    struct.pack_into('<II',data,section+16,1,512)
+    data[-1]=42
+    return bytes(data)
+
+
+
+def fake_imports(modules, *, kind='dll', delay_module=None):
+    data=bytearray(fake_native())
+    data.extend(b'\0'*767)
+    start=88
+    section=start+240
+    struct.pack_into('<IIII',data,section+8,len(data)-512,0x1000,len(data)-512,512)
+    if kind=='exe': struct.pack_into('<H',data,86,0x0002)
+    descriptors=512
+    names=800
+    if modules:
+        struct.pack_into('<II',data,start+112+8,0x1000,(len(modules)+1)*20)
+        for i,module in enumerate(modules):
+            name=module.encode()+b'\0'
+            struct.pack_into('<I',data,descriptors+20*i+12,0x1000+names-512)
+            data[names:names+len(name)]=name; names+=len(name)
+    if delay_module:
+        offset=680
+        struct.pack_into('<II',data,start+112+13*8,0x1000+offset-512,64)
+        name=delay_module.encode()+b'\0'
+        struct.pack_into('<II',data,offset,1,0x1000+names-512)
+        data[names:names+len(name)]=name
+    return bytes(data)
+
+def fake_signed(native):
+    data=bytearray(native)
+    data.extend(b'\0'*((-len(data))%8))
+    offset=len(data)
+    data.extend(b'SIMULATE')  # invalid synthetic certificate; never passed to Windows trust
+    start=88
+    struct.pack_into('<II',data,start+144,offset,8)
+    struct.pack_into('<I',data,start+64,0x01020304)
+    return bytes(data)
+
+
+def zip_bytes(members):
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED) as z:
+        for name,data in members:
+            z.writestr(name,data)
+    return out.getvalue()
+
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.native = fake_native()
+        self.source = {'commit':'a'*40,'dirty':False}
+        self.contract = {'schemaVersion':1,'bindingRevision':6,'parameterCount':72,'sha256':'b'*64}
+        self.evidence = {'status':'built','platform':'x64','configuration':'Release','buildExitCode':0,
+                         'source':self.source, 'contract':{k:v for k,v in self.contract.items() if k!='sha256'},
+                         'binary':{'sha256':release.sha(self.native),'bytes':len(self.native)}}
+        self.manifest=release.get_panel_manifest(ROOT)
+        self.panel_entries={'manifest.json':release.json_bytes(self.manifest),'index.html':b'<html>fixture</html>',
+                            'dist/main.js':b'// intentionally synthetic', 'dist/main.css':b'/* fixture */'}
+        self.panel=zip_bytes(self.panel_entries.items())
+        self.panel_receipt={'files':release.file_map(self.panel_entries)}
+
+    def test_duplicate_json_keys_and_nan_refused(self):
+        for text in (b'{"a":1,"a":2}',b'{"a": NaN}'):
+            with self.assertRaises(ValueError): release.load_json(text)
+
+    def test_safe_zip_bounded(self):
+        self.assertEqual(release.safe_zip(self.panel),self.panel_entries)
+        for name in ('../x','/x','C:/x','foo\\x','a//b','a/../b','foo./x','CON/x','a?.js','aux.txt'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                release.safe_zip(zip_bytes([(name,b'bad')]))
+
+    def test_zip_case_collision_and_file_dir_conflicts(self):
+        for members in ([('X',b'a'),('x',b'b')],[('A',b'a'),('a/file',b'b')]):
+            with self.assertRaises(ValueError): release.safe_zip(zip_bytes(members))
+
+    def test_zip_link_rejected(self):
+        info=zipfile.ZipInfo('link')
+        info.create_system=3
+        info.external_attr=0o120777<<16
+        with self.assertRaises(ValueError): release.safe_zip(zip_bytes([(info,b'../target')]))
+
+    def test_panel_exact_match(self):
+        self.assertEqual(release.validate_panel(self.panel,self.manifest,self.panel_receipt)['id'],release.PANEL_ID)
+        for entries in (
+            {**self.panel_entries,'dist/main.js':b'changed'},
+            {**self.panel_entries,'secret.key':b'not a real secret'},
+            {k:v for k,v in self.panel_entries.items() if k!='dist/main.css'},
+        ):
+            with self.assertRaises(ValueError):
+                release.validate_panel(zip_bytes(entries.items()),self.manifest,self.panel_receipt)
+
+    def test_panel_id_and_host_mismatch(self):
+        for bad in ({**self.manifest,'id':'different'},
+                    {**self.manifest,'host':[self.manifest['host']]},
+                    {**self.manifest,'version':'999.0.0'}):
+            with self.assertRaises(ValueError):
+                release.panel_identity({**self.panel_entries,'manifest.json':release.json_bytes(bad)},self.manifest)
+
+    def test_pe_architecture_and_bounds(self):
+        self.assertFalse(release.pe_image(self.native)[1])
+        for where,value in ((68,0x14c),(88,0x10b),(68+18,0)):
+            buf=bytearray(self.native); struct.pack_into('<H',buf,where,value)
+            with self.assertRaises(ValueError): release.pe_image(bytes(buf))
+        with self.assertRaises(ValueError): release.pe_image(self.native[:128])
+        with self.assertRaises(ValueError): release.pe_image(b'not a binary')
+
+    def test_native_evidence_rejects_dirty_stale_or_wrong_contract(self):
+        self.assertFalse(release.validate_native(self.native,self.native,self.evidence,self.source,self.contract))
+        for bad in (
+            {**self.evidence,'source':{'commit':'c'*40,'dirty':False}},
+            {**self.evidence,'source':{'commit':'a'*40,'dirty':True}},
+            {**self.evidence,'contract':{'schemaVersion':1,'bindingRevision':5,'parameterCount':70}},
+            {**self.evidence,'status':'failed'}, {**self.evidence,'buildExitCode':1},
+            {**self.evidence,'binary':{'sha256':'c'*64,'bytes':len(self.native)}},
+        ):
+            with self.assertRaises(ValueError): release.validate_native(self.native,self.native,bad,self.source,self.contract)
+
+    def test_signing_normalization_is_not_signature_validation(self):
+        signed=fake_signed(self.native)
+        self.assertTrue(release.validate_native(self.native,signed,self.evidence,self.source,self.contract))
+        tampered=bytearray(signed);tampered[512]^=1
+        with self.assertRaises(ValueError): release.validate_native(self.native,bytes(tampered),self.evidence,self.source,self.contract)
+        with self.assertRaises(ValueError): release.validate_native(self.native,signed+b'x',self.evidence,self.source,self.contract)
+
+    def test_pe_real_import_directory_and_delay_dependencies(self):
+        native=fake_imports(['KERNEL32.DLL','VCRUNTIME140.dll'],delay_module='CRYPT32.DLL')
+        self.assertEqual(release.require_resolvable_imports(native),['crypt32.dll','kernel32.dll','vcruntime140.dll'])
+        for module in ('libcrypto-3-x64.dll','OpenCL.dll','strange.dll'):
+            with self.assertRaises(ValueError): release.require_resolvable_imports(fake_imports(['KERNEL32.DLL'],delay_module=module))
+        self.assertEqual(release.require_resolvable_imports(fake_imports(['KERNEL32.DLL'],kind='exe'),'exe'),['kernel32.dll'])
+        with self.assertRaises(ValueError): release.require_resolvable_imports(fake_imports(['KERNEL32.DLL'],kind='exe'))
+
+    def test_native_version_stage_and_pipl_provenance(self):
+        self.assertIsNone(release.native_component_version({}))
+        version={'version':'0.1.1','stage':'development','piplVersion':1}
+        self.assertEqual(release.native_component_version({'componentVersion':version}),version)
+        with self.assertRaises(ValueError): release.native_component_version({'componentVersion':version},commercial=True)
+        commercial={**version,'stage':'release'}
+        self.assertEqual(release.native_component_version({'componentVersion':commercial},commercial=True),commercial)
+
+    def test_license_and_activation_pins_and_imports(self):
+        pins={'publicKeyPinSha256':'d'*64,'cryptoLibSha256':'e'*64}
+        self.assertEqual(release.licensing_identity({'licenseProfile':'commercial','licensing':pins}),pins)
+        for evidence in ({'licenseProfile':'development','licensing':pins},{'licenseProfile':'commercial','licensing':{}}):
+            with self.assertRaises(ValueError): release.licensing_identity(evidence)
+        binary=fake_imports(['KERNEL32.dll'],kind='exe')
+        evidence={'licenseProfile':'commercial',**pins,'sourceCommit':self.source['commit'],'sourceDirty':False,
+                  'hostCertified':False,'sha256':release.sha(binary),'externalCryptoDlls':[],
+                  'peImports':['KERNEL32.dll'],'apiBase':'https://example.invalid/v1'}
+        self.assertEqual(release.validate_activation(binary,binary,evidence,self.source,pins),(False,['kernel32.dll']))
+        for bad in ({**evidence,'cryptoLibSha256':'c'*64},{**evidence,'peImports':['USER32.dll']},
+                    {**evidence,'apiBase':'https://user:password@example.invalid'},{**evidence,'sourceDirty':True}):
+            with self.assertRaises(ValueError): release.validate_activation(binary,binary,bad,self.source,pins)
+
+    def test_installer_source_signature_wrapper(self):
+        original=b'# Original script\r\nWrite-Output "fixture"\r\n'
+        body,b=release.installer_source(original); self.assertFalse(b)
+        signed=original+b'# SIG # Begin signature block\r\n# SIMULATED\r\n# SIG # End signature block\r\n'
+        self.assertEqual(release.installer_source(signed),(body,True))
+        with self.assertRaises(ValueError): release.installer_source(signed+b'Write-Output "tampered"')
+        with self.assertRaises(ValueError): release.installer_source(b'x\n# SIG # End signature block')
+
+    def test_host_operator_gate_exact_artifacts(self):
+        evidence={'kind':'physical-windows-host','source':self.source,
+                  'nativeSha256':release.sha(self.native),'panelSha256':release.sha(self.panel),
+                  'gates':{gate:{'status':'PASS','evidence':'SYNTHETIC fixture only','operator':'TEST ONLY'} for gate in release.HOST_GATES}}
+        release.validate_host(evidence,self.source,release.sha(self.native),release.sha(self.panel))
+        missing=copy.deepcopy(evidence);missing['gates'].pop(release.HOST_GATES[0])
+        pending=copy.deepcopy(evidence);pending['gates'][release.HOST_GATES[0]]['status']='NOT_YET_TESTED'
+        for bad in (missing,pending,{**evidence,'kind':'synthetic-host'}, {**evidence,'panelSha256':'c'*64}):
+            with self.assertRaises(ValueError): release.validate_host(bad,self.source,release.sha(self.native),release.sha(self.panel))
+
+
+class CLIIntegrationTest(unittest.TestCase):
+    def setUp(self):
+        # Real repository source check, no stubbed generation command.
+        self.source,self.contract=release.source(ROOT)
+        self.temp=tempfile.TemporaryDirectory(prefix='statemotion-synthetic-release-')
+        self.addCleanup(self.temp.cleanup)
+        self.dir=Path(self.temp.name)
+        self.native=fake_native()
+        self.original=self.dir/'synthetic-original.aex';self.original.write_bytes(self.native)
+        self.native_path=self.dir/'synthetic-release.aex';self.native_path.write_bytes(self.native)
+        self.native_receipt=self.dir/'native-fixture.json'
+        self.native_receipt.write_bytes(release.json_bytes({'status':'built','platform':'x64','configuration':'Release','buildExitCode':0,
+            'source':self.source,'contract':{k:v for k,v in self.contract.items() if k!='sha256'},'synthetic':True,
+            'binary':{'sha256':release.sha(self.native),'bytes':len(self.native),'path':'SYNTHETIC C:/private/user/build'},
+            'tools':{'fixture':'SYNTHETIC private SDK path'}}))
+        manifest=release.get_panel_manifest(ROOT)
+        entries={'manifest.json':release.json_bytes(manifest),'index.html':b'<html>SYNTHETIC FIXTURE</html>',
+                 'dist/main.js':b'// synthetic fixture, not UXP', 'dist/main.css':b'/* synthetic */'}
+        self.panel=self.dir/'synthetic-panel.ccx';self.panel.write_bytes(zip_bytes(entries.items()))
+        self.panel_receipt=self.dir/'panel-fixture.json'
+        self.panel_receipt.write_bytes(release.json_bytes({'kind':'fresh-lockfile-panel-build','source':self.source,
+            'contract':self.contract,'panel':release.panel_identity(entries,manifest),'files':release.file_map(entries),'synthetic':True}))
+        self.out=self.dir/'synthetic-package'
+        self.base_args=['assemble','--root',str(ROOT),'--panel',str(self.panel),'--panel-evidence',str(self.panel_receipt),
+              '--native',str(self.native_path),'--native-original',str(self.original),'--native-evidence',str(self.native_receipt),
+              '--installer',str(ROOT/'tools/distribution/Install-StateMotion.ps1'),'--output',str(self.out)]
+
+    def run_cli(self,*args):
+        return subprocess.run([sys.executable,'-B',str(CLI),*args],capture_output=True,text=True)
+
+    def test_cli_fixture_assemble_verify_tamper_and_no_overwrite(self):
+        result=self.run_cli(*self.base_args,'--channel','host-validation')
+        self.assertEqual(result.returncode,0,result.stderr)
+        package=json.loads(result.stdout)
+        self.assertEqual(package['hostValidation'],'NOT_YET_TESTED')
+        self.assertEqual(package['channel'],'host-validation')
+        self.assertTrue(self.out.is_dir())
+        receipt=(self.out/'native-evidence.json').read_text()
+        self.assertNotIn('private/user',receipt)
+        self.assertNotIn('SDK path',receipt)
+        args=['verify','--directory',str(self.out),'--trusted-manifest-sha256',package['manifestSha256']]
+        self.assertEqual(self.run_cli(*args).returncode,0)
+        self.assertNotEqual(self.run_cli(*args[:-1],'0'*64).returncode,0)
+        self.assertNotEqual(self.run_cli(*self.base_args,'--channel','host-validation').returncode,0)
+        self.assertNotEqual(self.run_cli('check-update','--directory',str(self.out),
+            '--trusted-manifest-sha256',package['manifestSha256'],'--installed-version','0.0.1').returncode,0)
+        with (self.out/'StateMotion.aex').open('ab') as stream: stream.write(b'altered')
+        self.assertNotEqual(self.run_cli(*args).returncode,0)
+
+    def test_commercial_unsigned_fails_without_output(self):
+        result=self.run_cli(*self.base_args,'--channel','commercial')
+        self.assertNotEqual(result.returncode,0,result.stdout)
+        self.assertIn('signed',result.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_licensed_host_validation_candidate_requires_exact_activation(self):
+        # Still synthetic/non-loadable: exercises profile and imports only.
+        native=fake_imports(['KERNEL32.dll'])
+        self.native_path.write_bytes(native);self.original.write_bytes(native)
+        receipt=json.loads(self.native_receipt.read_text())
+        pins={'publicKeyPinSha256':'d'*64,'cryptoLibSha256':'e'*64}
+        receipt['licenseProfile']='commercial';receipt['licensing']=pins
+        receipt['binary']['sha256']=release.sha(native);receipt['binary']['bytes']=len(native)
+        self.native_receipt.write_bytes(release.json_bytes(receipt))
+        missing=self.run_cli(*self.base_args,'--channel','host-validation')
+        self.assertNotEqual(missing.returncode,0,missing.stdout)
+        self.assertIn('matching activation',missing.stderr)
+        activation=fake_imports(['KERNEL32.dll'],kind='exe')
+        act_path=self.dir/'synthetic-activation.exe';act_path.write_bytes(activation)
+        act_evidence=self.dir/'activation-fixture.json'
+        evidence={'licenseProfile':'commercial',**pins,'sourceCommit':self.source['commit'],'sourceDirty':False,
+                  'hostCertified':False,'sha256':release.sha(activation),'externalCryptoDlls':[],
+                  'peImports':['KERNEL32.dll'],'apiBase':'https://example.invalid'}
+        act_evidence.write_bytes(release.json_bytes(evidence))
+        notices=self.dir/'NOTICE.fixture.txt';notices.write_text('SYNTHETIC NOTICE ONLY: not a real commercial license statement or redistribution grant.')
+        args=[*self.base_args,'--channel','host-validation','--activation',str(act_path),'--activation-original',str(act_path),
+              '--activation-evidence',str(act_evidence),'--third-party-notices',str(notices)]
+        evidence['publicKeyPinSha256']='a'*64;act_evidence.write_bytes(release.json_bytes(evidence))
+        rejected=self.run_cli(*args);self.assertNotEqual(rejected.returncode,0,rejected.stdout);self.assertFalse(self.out.exists())
+        evidence.update(pins);act_evidence.write_bytes(release.json_bytes(evidence))
+        result=self.run_cli(*args)
+        self.assertEqual(result.returncode,0,result.stderr)
+        manifest=release.verify_directory(self.out,json.loads(result.stdout)['manifestSha256'])
+        self.assertEqual(manifest['licenseProfile'],'commercial')
+        self.assertEqual(manifest['channel'],'host-validation')
+        self.assertNotIn('hostEvidence',manifest['artifacts'])
+        self.assertEqual(manifest['artifacts']['activation']['sha256'],release.sha(activation))
+
+    def test_stale_panel_evidence_fails_without_output(self):
+        receipt=json.loads(self.panel_receipt.read_text()); receipt['contract']['bindingRevision']-=1
+        self.panel_receipt.write_bytes(release.json_bytes(receipt))
+        result=self.run_cli(*self.base_args,'--channel','host-validation')
+        self.assertNotEqual(result.returncode,0,result.stdout)
+        self.assertIn('stale',result.stderr)
+        self.assertFalse(self.out.exists())
+
+
+if __name__=='__main__': unittest.main()

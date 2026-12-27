@@ -2,6 +2,7 @@
 #define STATEMOTION_FRAME_RENDER_HPP
 #include "progress_engine.h"
 #include "statemotion_render_input.hpp"
+#include "parallel_render.hpp"
 #include <vector>
 namespace statemotion {
 struct FrameRenderInput {
@@ -39,19 +40,27 @@ inline std::vector<CpuRenderPlan> framePlans(const FrameRenderInput& input) {
 // Samples the transform/FX trajectory against the supplied source frame.
 // Source-time resampling belongs to the Adobe host and is not implied here.
 inline void renderFrame(const FrameRenderInput& input,Sampler sampler,void* user,
-                        int width,int height,Pixel* output) {
+                        int width,int height,Pixel* output,
+                        const cpu::RenderOptions& options = {}) {
  if(width<=0||height<=0||!output)return;
+ if(width>std::numeric_limits<int>::max()/height)
+   throw std::length_error("StateMotion CPU pixel count too large");
  const size_t count=static_cast<size_t>(width)*height;
- std::fill(output,output+count,Pixel{});
- std::vector<Pixel> temporary(count);
  const auto plans=framePlans(input);
  const auto valid=plans.size();
- for(const auto& samplePlan:plans){
-   render(samplePlan,sampler,user,width,height,temporary.data());
+ if(!valid){std::fill(output,output+count,Pixel{});return;}
+ // Single-sample frames used to allocate and zero an extra full Pixel image.
+ // Write directly to the caller's destination, also seeding the sum for
+ // shutter sampling. This saves 63.3 MiB at HD / 253 MiB at 4K / 1012.5 MiB
+ // at UHD 8K when motion blur isn't sampling multiple plans.
+ cpu::renderParallel(plans.front(),sampler,user,width,height,output,count,options);
+ if(valid==1)return;
+ std::vector<Pixel> temporary(count);
+ for(size_t sample=1;sample<valid;++sample){
+   cpu::renderParallel(plans[sample],sampler,user,width,height,temporary.data(),count,options);
    for(size_t p=0;p<count;++p){output[p].r+=temporary[p].r;output[p].g+=temporary[p].g;output[p].b+=temporary[p].b;output[p].a+=temporary[p].a;}
-
  }
- if(valid)for(size_t p=0;p<count;++p){output[p].r/=valid;output[p].g/=valid;output[p].b/=valid;output[p].a/=valid;}
+ for(size_t p=0;p<count;++p){output[p].r/=valid;output[p].g/=valid;output[p].b/=valid;output[p].a/=valid;}
 }
 }
 #endif

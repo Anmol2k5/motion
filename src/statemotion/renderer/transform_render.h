@@ -115,6 +115,15 @@ CpuRenderPlan plan(const RendererTransformState& t, int srcW, int srcH);
 // Source accessor: returns pixel at integer coords, or transparent black if outside.
 using Sampler = Pixel(*)(void* user, int x, int y);
 
+// Render exactly a row region in the complete frame coordinate system. `out`
+// points at the beginning of the complete outW*outH buffer, not the first
+// requested row. No other row is written or read for plans without glow.
+// Returns false without writing for invalid arguments/ranges or partial glow
+// (glow is a full-frame neighborhood filter). Disjoint non-glow regions may
+// run concurrently if the caller's sampler and its context are thread-safe.
+bool renderRows(const CpuRenderPlan& p, Sampler sampler, void* user,
+                int outW, int outH, int firstRow, int rowCount, Pixel* out);
+
 // Render one full frame. `out` must hold outW*outH pixels (row-major). Deterministic.
 // Premultiplied-alpha output; opacity scales all four channels equally (handoff 3).
 void render(const CpuRenderPlan& p, Sampler sampler, void* user,

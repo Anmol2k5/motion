@@ -79,7 +79,9 @@ static double baseEasing(EasingMode mode, const EasingCurve& curve, double linea
         case EasingMode::EASE_IN_OUT:
             return x * x * (3.0 - 2.0 * x);
         case EasingMode::CUSTOM: {
-            if (!finite2(curve.x1, curve.x2) || !finite2(curve.y1, curve.y2)) {
+            if (!finite2(curve.x1, curve.x2) || !finite2(curve.y1, curve.y2) ||
+                curve.x1 < 0.0 || curve.x1 > 1.0 || curve.x2 < 0.0 || curve.x2 > 1.0 ||
+                curve.y1 < 0.0 || curve.y1 > 1.0 || curve.y2 < 0.0 || curve.y2 > 1.0) {
                 return x;  // invalid control points -> deterministic linear fallback
             }
             double t = solveBezierT(x, curve.x1, curve.x2);
@@ -175,12 +177,20 @@ double evaluateEasing(EasingMode mode, const EasingCurve& curve, double linear) 
     if (!std::isfinite(linear)) return 0.0;
     const double a = std::isfinite(curve.anticipation) ? clamp01(curve.anticipation) : 0;
     const double b = std::isfinite(curve.overshoot) ? clamp01(curve.overshoot) : 0;
-    if (a == 0 && b == 0) return baseEasing(mode,curve,linear);
-    const double x=clamp01(linear), start=a>0?1.0/6:0, end=b>0?5.0/6:1;
+    const double x=clamp01(linear);
+    if (x <= 0.0 || x >= 1.0) return x;
+    auto safeBase=[&](double q){
+        const double result=baseEasing(mode,curve,q);
+        return std::isfinite(result)?result:q;
+    };
+    if (a == 0 && b == 0) return safeBase(x);
+    const double start=a>0?1.0/6:0, end=b>0?5.0/6:1;
     const auto smooth=[](double t){ return t*t*(3-2*t); };
     if (x < start) return -a*smooth(x/start);
     if (x > end) return 1+b*smooth((1-x)/(1-end));
-    return (1+a+b)*baseEasing(mode,curve,(x-start)/(end-start))-a;
+    const double q=(x-start)/(end-start);
+    const double result=(1+a+b)*safeBase(q)-a;
+    return std::isfinite(result)?result:q;
 }
 
 }  // namespace statemotion

@@ -13,9 +13,9 @@ const html=`<!doctype html><html><head><meta charset="utf-8"><link rel="styleshe
 const bindings=${JSON.stringify(bindings)};
 class Folder{constructor(name=''){this.name=name;this.entries=new Map()}async getEntry(name){if(!this.entries.has(name))throw Error('missing');return this.entries.get(name)}async createFolder(name){const folder=new Folder(name);this.entries.set(name,folder);return folder}async createFile(name){const parent=this,file={name,text:'',async read(){return this.text},async write(text){this.text=text},async delete(){parent.entries.delete(name)}};this.entries.set(name,file);return file}async getEntries(){return [...this.entries.values()]}}
 const data=new Folder();class PointF{constructor(x,y){this.x=x;this.y=y}}class Color{constructor(red,green,blue,alpha=1){Object.assign(this,{red,green,blue,alpha})}}
-const components=[];let commits=0;
-function makeEffect(){const values=bindings.map(b=>b.nativeType==='POPUP'?b.defaultVal+1:b.nativeType==='POINT'?new PointF(50,50):b.nativeType==='ANGLE'?b.defaultVal*180/Math.PI:b.nativeType==='COLOR'?new Color(1,1,1):b.defaultVal);return {values,getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>bindings.length,getParam(index){return {displayName:bindings[index].wireName,getStartValue:async()=>({value:{value:values[index]}}),createKeyframe:value=>({value:{value}}),createSetValueAction:key=>({run:()=>values[index]=key.value.value})}}}}
-const chain={getComponentCount:()=>components.length,getComponentAtIndex:i=>components[i],createAppendComponentAction:effect=>({run:()=>components.push(effect)}),createRemoveComponentAction:effect=>({run:()=>components.splice(components.indexOf(effect),1)})};
+const components=[];let commits=0,locked=false;
+function makeEffect(){const values=bindings.map(b=>b.nativeType==='POPUP'?b.defaultVal+1:b.nativeType==='POINT'?new PointF(50,50):b.nativeType==='ANGLE'?b.defaultVal*180/Math.PI:b.nativeType==='COLOR'?new Color(1,1,1):b.defaultVal);return {values,getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>bindings.length,getParam(index){return {displayName:bindings[index].wireName,getStartValue:async()=>({value:{value:values[index]}}),createKeyframe:value=>({value:{value}}),createSetValueAction:key=>{if(!locked)throw Error("Unlocked action creation");return {run:()=>values[index]=key.value.value}}}}}}
+const chain={getComponentCount:()=>components.length,getComponentAtIndex:i=>components[i],createAppendComponentAction:effect=>{if(!locked)throw Error("Unlocked add action");return {run:()=>components.push(effect)}},createRemoveComponentAction:effect=>{if(!locked)throw Error("Unlocked remove action");return {run:()=>components.splice(components.indexOf(effect),1)}}};
 const tempFrames=new Folder();tempFrames.nativePath='test:/temp';
 let position=0,frameCount=0;
 const Exporter={async exportSequenceFrame(sequence,time,path,directory,w,h){
@@ -25,7 +25,7 @@ const Exporter={async exportSequenceFrame(sequence,time,path,directory,w,h){
  const file=await tempFrames.createFile(path.slice(directory.length));
  await file.write(await blob.arrayBuffer());frameCount++;return true;
 }};
-const item={getComponentChain:async()=>chain};const project={getActiveSequence:async()=>({guid:'test',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:String(position)}),getSelection:async()=>({getTrackItems:async()=>[item]})}),executeTransaction(callback){const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
+const item={getComponentChain:async()=>chain};const project={getActiveSequence:async()=>({guid:'test',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:String(position)}),getSelection:async()=>({getTrackItems:async()=>[item]})}),lockedAccess(callback){if(locked)throw Error("Nested lock");locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error("Unlocked transaction");const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
 window.require=name=>name==='premierepro'?{Exporter,Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>makeEffect()},PointF,Color}:name==='uxp'?{storage:{formats:{binary:1},localFileSystem:{getTemporaryFolder:async()=>tempFrames,getDataFolder:async()=>data,getFileForOpening:async()=>null,getFileForSaving:async()=>null}}}:null;
 delete window.DOMParser;delete window.structuredClone;
 window.addEventListener('error',event=>{document.getElementById('smoke-result').textContent='FAIL '+event.message});
@@ -69,13 +69,45 @@ const initialTransform=stage.querySelector('.sm-subject').getAttribute('transfor
 const transport=document.querySelectorAll('.sm-playback button');
 transport[3].click();
 if(stage.querySelector('.sm-subject').getAttribute('transform')===initialTransform)throw Error('Preview did not change states');
+// Canvas scaling/rotation and cancellation reach the same actual adapter/host seam.
+const stateA=transport[2];stateA.click();
+const stageRect=stage.getBoundingClientRect(),fit=Math.min(stageRect.width/320,stageRect.height/180);
+const nativeIndex=id=>bindings.findIndex(b=>b.logicalId===id);
+const point=components[0].values[nativeIndex('transform.position.a')];
+const px=stageRect.x+(stageRect.width-320*fit)/2+point.x/100*320*fit;
+const py=stageRect.y+(stageRect.height-180*fit)/2+point.y/100*180*fit;
+const dispatch=(target,type,x,y)=>{const e=new MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y});target.dispatchEvent(e);return e};
+const oldX=components[0].values[nativeIndex('transform.scaleX.a')],oldY=components[0].values[nativeIndex('transform.scaleY.a')],beforeScale=commits;
+document.querySelector('[data-canvas-tool="scale"]').click();
+const scaleStart=dispatch(stage,'mousedown',px+30*fit,py);dispatch(document,'mousemove',px+45*fit,py);
+if(commits!==beforeScale)throw Error('Preview committed before mouseup');
+const scaleEnd=dispatch(document,'mouseup',px+45*fit,py);await wait(100);
+// MouseEvent may quantize CSS coordinates to integers. Derive expected geometry
+// from the actual DOM events, not an impossible fractional click.
+const factor=Math.hypot(scaleEnd.clientX-px,scaleEnd.clientY-py)/Math.hypot(scaleStart.clientX-px,scaleStart.clientY-py);
+if(Math.abs(components[0].values[nativeIndex('transform.scaleX.a')]-oldX*factor)>1e-5||Math.abs(components[0].values[nativeIndex('transform.scaleY.a')]-oldY*factor)>1e-5||commits!==beforeScale+1)throw Error('Canvas scaling failed');
+const oldRotation=components[0].values[nativeIndex('transform.rotation.a')];
+document.querySelector('[data-canvas-tool="rotate"]').click();
+const rotateStart=dispatch(stage,'mousedown',px+30*fit,py);
+const rotateEnd=dispatch(document,'mouseup',px,py+30*fit);await wait(100);
+const rad=Math.atan2(rotateEnd.clientY-py,rotateEnd.clientX-px)-Math.atan2(rotateStart.clientY-py,rotateStart.clientX-px);
+const degrees=Math.atan2(Math.sin(rad),Math.cos(rad))*180/Math.PI;
+if(Math.abs(components[0].values[nativeIndex('transform.rotation.a')]-oldRotation-degrees)>1e-5)throw Error('Canvas rotation failed');
+const oldPos=components[0].values[nativeIndex('transform.position.a')];
+document.querySelector('[data-canvas-tool="move"]').click();
+dispatch(stage,'mousedown',px,py);dispatch(document,'mousemove',px+10*fit,py);
+document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));dispatch(document,'mouseup',px+10*fit,py);await wait(50);
+if(components[0].values[nativeIndex('transform.position.a')]!==oldPos)throw Error('Cancelled Canvas gesture reached host');
 document.querySelector('[data-action="copy"]').click();await wait(80);
 if(!document.body.textContent.includes('Settings held'))throw Error('Could not copy state');
 document.querySelector('[data-action="paste-A → B"]').click();await wait(100);
-if(Math.abs(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.b')]-125.5)>1e-8)throw Error('State paste failed');
+if(Math.abs(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.b')]-oldX*factor)>1e-5)throw Error('State paste failed');
 document.querySelector('[data-tab="manage"]').click();await wait(80);if(!document.querySelector('[data-action="import"]'))throw Error('Manage did not render');
+document.querySelector('[data-tab="license"]').click();await wait(30);
+if(!document.body.textContent.includes('Native activation helper not connected')||document.querySelector('[data-license-action="activate"]'))throw Error('Unconfigured license view must not pretend to activate');
+
 document.querySelector('[data-tab="inspector"]').click();await wait(80);
-const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: preset apply, inspector, canonical write, tab routing, SVG';result.dataset.status='passed';
+const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: locked preset apply, canonical write, scale/rotation/stop gestures, sampled sequence, license availability and tab routing';result.dataset.status='passed';
 }catch(error){document.getElementById('smoke-result').textContent='FAIL '+error.message}})();
 </script></body></html>`;
 const file=path.join(temp,'smoke.html');writeFileSync(file,html);
@@ -106,6 +138,11 @@ try{
  const report=result.result?.value;writeFileSync(path.join(output,'dom.html'),report?.html??JSON.stringify(result));
  if(report?.status!=='passed')throw Error('Browser smoke failed: '+report?.text);
  const screenshot=await command('Page.captureScreenshot',{format:'png'},sessionId);writeFileSync(path.join(output,'inspector.png'),Buffer.from(screenshot.data,'base64'));
+ await command('Emulation.setDeviceMetricsOverride',{width:280,height:700,deviceScaleFactor:1,mobile:false},sessionId);
+ await command('Runtime.evaluate',{expression:`document.querySelector('[data-tab="license"]').click()`},sessionId);
+ const licenseReport=await command('Runtime.evaluate',{expression:`new Promise(resolve=>{let attempts=0;const poll=()=>{if(document.querySelector('.sm-license'))resolve({overflow:document.getElementById('app').scrollWidth>innerWidth,visible:document.querySelector('.sm-license').textContent.includes('not connected')});else if(attempts++>100)resolve({visible:false});else setTimeout(poll,20)};poll()})`,awaitPromise:true,returnByValue:true},sessionId);
+ if(!licenseReport.result.value?.visible||licenseReport.result.value.overflow)throw Error('Narrow license view failed');
+ const licenseScreenshot=await command('Page.captureScreenshot',{format:'png'},sessionId);writeFileSync(path.join(output,'license-narrow.png'),Buffer.from(licenseScreenshot.data,'base64'));
  console.log('PASS actual Chromium DOM with fake Adobe host; screenshot: '+path.join(output,'inspector.png'));
  await command('Emulation.setDeviceMetricsOverride',{width:660,height:760,deviceScaleFactor:1,mobile:false},sessionId);
  await command('Runtime.evaluate',{expression:`document.querySelector('[data-tab="library"]').click()`},sessionId);

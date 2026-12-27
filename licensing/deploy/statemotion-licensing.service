@@ -1,0 +1,30 @@
+# Example only; install explicitly after review, configuring an unprivileged
+# dedicated statemotion account and private secret files. No deployment performed.
+[Unit]
+Description=StateMotion licensing API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=statemotion
+Group=statemotion
+WorkingDirectory=/opt/statemotion/licensing
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/statemotion-licensing/server.env
+ExecStart=/usr/bin/node /opt/statemotion/licensing/server.mjs
+Restart=on-failure
+UMask=0077
+StateDirectory=statemotion-licensing
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/statemotion-licensing
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

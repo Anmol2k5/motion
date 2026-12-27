@@ -23,6 +23,7 @@ export class LibraryView {
  private generation=0;
  constructor(private repo:PresetRepository,private getLibrary:()=>LibraryModel,private cb:LibraryCallbacks){}
  setContainer(_container:HTMLElement){}
+ dispose(){++this.generation;this.preview.stop();}
  async render(container:HTMLElement):Promise<void>{
   this.preview.stop();
   const generation=++this.generation;clear(container);

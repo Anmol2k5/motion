@@ -22,18 +22,31 @@ struct TransformState {
     double opacity = 1.0;
 };
 
-// Linear interpolation of the full canonical transform at progress p in [0,1].
+// Exact endpoints and stable interpolation for finite values even when
+// b-a overflows (e.g. opposite-sign off-screen positions). Keep the original
+// formula for normal magnitudes and extrapolation so saved motions are stable.
+inline double interpolateScalar(double a,double b,double t) {
+    if (t == 0.0) return a;
+    if (t == 1.0) return b;
+    const double delta=b-a;
+    if (!std::isfinite(delta) && std::isfinite(a) && std::isfinite(b) &&
+        t > 0.0 && t < 1.0)
+        return (1.0-t)*a+t*b;
+    return a+delta*t;
+}
+
+// Interpolate the full canonical transform; eased progress may overshoot.
 inline TransformState interpolateCanonical(const TransformState& a, const TransformState& b, double p) {
     double t = std::isfinite(p) ? p : 0.0;
     TransformState r;
-    r.positionNormX = a.positionNormX + (b.positionNormX - a.positionNormX) * t;
-    r.positionNormY = a.positionNormY + (b.positionNormY - a.positionNormY) * t;
-    r.scaleX = a.scaleX + (b.scaleX - a.scaleX) * t;
-    r.scaleY = a.scaleY + (b.scaleY - a.scaleY) * t;
-    r.rotationRadians = a.rotationRadians + (b.rotationRadians - a.rotationRadians) * t;
-    r.anchorNormX = a.anchorNormX + (b.anchorNormX - a.anchorNormX) * t;
-    r.anchorNormY = a.anchorNormY + (b.anchorNormY - a.anchorNormY) * t;
-    r.opacity = std::clamp(a.opacity + (b.opacity - a.opacity) * t, 0.0, 1.0);
+    r.positionNormX = interpolateScalar(a.positionNormX,b.positionNormX,t);
+    r.positionNormY = interpolateScalar(a.positionNormY,b.positionNormY,t);
+    r.scaleX = interpolateScalar(a.scaleX,b.scaleX,t);
+    r.scaleY = interpolateScalar(a.scaleY,b.scaleY,t);
+    r.rotationRadians = interpolateScalar(a.rotationRadians,b.rotationRadians,t);
+    r.anchorNormX = interpolateScalar(a.anchorNormX,b.anchorNormX,t);
+    r.anchorNormY = interpolateScalar(a.anchorNormY,b.anchorNormY,t);
+    r.opacity = std::clamp(interpolateScalar(a.opacity,b.opacity,t), 0.0, 1.0);
     return r;
 }
 

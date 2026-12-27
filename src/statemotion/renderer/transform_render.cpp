@@ -2,9 +2,11 @@
 // See transform_render.h for scope and clean-room note.
 
 #include "transform_render.h"
+#include "transform_state.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 namespace statemotion {
 
@@ -18,36 +20,36 @@ double safeScale(double value) {
 RendererTransformState interpolate(const RendererTransformState& a, const RendererTransformState& b, double p) {
     double t = std::isfinite(p) ? p : 0.0;
     RendererTransformState r;
-    r.positionX = a.positionX + (b.positionX - a.positionX) * t;
-    r.positionY = a.positionY + (b.positionY - a.positionY) * t;
-    r.scaleX = a.scaleX + (b.scaleX - a.scaleX) * t;
-    r.scaleY = a.scaleY + (b.scaleY - a.scaleY) * t;
-    r.rotationDeg = a.rotationDeg + (b.rotationDeg - a.rotationDeg) * t;
-    r.anchorX = a.anchorX + (b.anchorX - a.anchorX) * t;
-    r.anchorY = a.anchorY + (b.anchorY - a.anchorY) * t;
-    r.opacity = std::clamp(a.opacity + (b.opacity - a.opacity) * t, 0.0, 1.0);
-    r.cropLeft = a.cropLeft + (b.cropLeft - a.cropLeft) * t;
-    r.cropRight = a.cropRight + (b.cropRight - a.cropRight) * t;
-    r.cropTop = a.cropTop + (b.cropTop - a.cropTop) * t;
-    r.cropBottom = a.cropBottom + (b.cropBottom - a.cropBottom) * t;
-    r.cornerRadius = a.cornerRadius + (b.cornerRadius - a.cornerRadius) * t;
-    r.shadowOpacity = a.shadowOpacity + (b.shadowOpacity - a.shadowOpacity) * t;
-    r.shadowAngleDeg = a.shadowAngleDeg + (b.shadowAngleDeg - a.shadowAngleDeg) * t;
-    r.shadowDistance = a.shadowDistance + (b.shadowDistance - a.shadowDistance) * t;
-    r.shadowSoftness = a.shadowSoftness + (b.shadowSoftness - a.shadowSoftness) * t;
+    r.positionX = interpolateScalar(a.positionX,b.positionX,t);
+    r.positionY = interpolateScalar(a.positionY,b.positionY,t);
+    r.scaleX = interpolateScalar(a.scaleX,b.scaleX,t);
+    r.scaleY = interpolateScalar(a.scaleY,b.scaleY,t);
+    r.rotationDeg = interpolateScalar(a.rotationDeg,b.rotationDeg,t);
+    r.anchorX = interpolateScalar(a.anchorX,b.anchorX,t);
+    r.anchorY = interpolateScalar(a.anchorY,b.anchorY,t);
+    r.opacity = std::clamp(interpolateScalar(a.opacity,b.opacity,t), 0.0, 1.0);
+    r.cropLeft = interpolateScalar(a.cropLeft,b.cropLeft,t);
+    r.cropRight = interpolateScalar(a.cropRight,b.cropRight,t);
+    r.cropTop = interpolateScalar(a.cropTop,b.cropTop,t);
+    r.cropBottom = interpolateScalar(a.cropBottom,b.cropBottom,t);
+    r.cornerRadius = interpolateScalar(a.cornerRadius,b.cornerRadius,t);
+    r.shadowOpacity = interpolateScalar(a.shadowOpacity,b.shadowOpacity,t);
+    r.shadowAngleDeg = interpolateScalar(a.shadowAngleDeg,b.shadowAngleDeg,t);
+    r.shadowDistance = interpolateScalar(a.shadowDistance,b.shadowDistance,t);
+    r.shadowSoftness = interpolateScalar(a.shadowSoftness,b.shadowSoftness,t);
     r.strokeEnabled = (t < 0.5) ? a.strokeEnabled : b.strokeEnabled;
-    r.strokeWidth = a.strokeWidth + (b.strokeWidth - a.strokeWidth) * t;
+    r.strokeWidth = interpolateScalar(a.strokeWidth,b.strokeWidth,t);
     auto color = [t](Pixel a, Pixel b) {
-        return Pixel{std::clamp(a.r+(b.r-a.r)*t,0.0,1.0),std::clamp(a.g+(b.g-a.g)*t,0.0,1.0),
-                     std::clamp(a.b+(b.b-a.b)*t,0.0,1.0),std::clamp(a.a+(b.a-a.a)*t,0.0,1.0)};
+        return Pixel{std::clamp(interpolateScalar(a.r,b.r,t),0.0,1.0),std::clamp(interpolateScalar(a.g,b.g,t),0.0,1.0),
+                     std::clamp(interpolateScalar(a.b,b.b,t),0.0,1.0),std::clamp(interpolateScalar(a.a,b.a,t),0.0,1.0)};
     };
     r.strokeColor1 = color(a.strokeColor1,b.strokeColor1);
     r.strokeColor2 = color(a.strokeColor2,b.strokeColor2);
-    r.strokeGradientAngleDeg = a.strokeGradientAngleDeg + (b.strokeGradientAngleDeg - a.strokeGradientAngleDeg) * t;
-    r.strokeGradientPhaseOffset = a.strokeGradientPhaseOffset + (b.strokeGradientPhaseOffset - a.strokeGradientPhaseOffset) * t;
+    r.strokeGradientAngleDeg = interpolateScalar(a.strokeGradientAngleDeg,b.strokeGradientAngleDeg,t);
+    r.strokeGradientPhaseOffset = interpolateScalar(a.strokeGradientPhaseOffset,b.strokeGradientPhaseOffset,t);
     r.glowEnabled = (t < 0.5) ? a.glowEnabled : b.glowEnabled;
-    r.glowAmount = a.glowAmount + (b.glowAmount - a.glowAmount) * t;
-    r.glowRadius = a.glowRadius + (b.glowRadius - a.glowRadius) * t;
+    r.glowAmount = interpolateScalar(a.glowAmount,b.glowAmount,t);
+    r.glowRadius = interpolateScalar(a.glowRadius,b.glowRadius,t);
     return r;
 }
 
@@ -55,11 +57,26 @@ CpuRenderPlan plan(const RendererTransformState& t, int srcW, int srcH) {
     CpuRenderPlan p;
     p.srcW = srcW;
     p.srcH = srcH;
+    // Reject non-finite/corrupted host state at the plan boundary before any
+    // coordinate math or integer conversion. Values outside the visible frame
+    // are otherwise legal (including anticipation and negative scale).
+    for (double v : {t.positionX, t.positionY, t.scaleX, t.scaleY,
+                     t.rotationDeg, t.anchorX, t.anchorY, t.opacity,
+                     t.cropLeft, t.cropRight, t.cropTop, t.cropBottom, t.cornerRadius,
+                     t.shadowOpacity, t.shadowAngleDeg, t.shadowDistance, t.shadowSoftness,
+                     t.strokeWidth, t.strokeGradientAngleDeg, t.strokeGradientPhaseOffset,
+                     t.strokeColor1.r, t.strokeColor1.g, t.strokeColor1.b, t.strokeColor1.a,
+                     t.strokeColor2.r, t.strokeColor2.g, t.strokeColor2.b, t.strokeColor2.a,
+                     t.glowAmount, t.glowRadius}) {
+        if (!std::isfinite(v)) { p.fullyTransparent = true; return p; }
+    }
+    if (srcW <= 0 || srcH <= 0) { p.fullyTransparent = true; return p; }
     p.opacity = std::clamp(t.opacity, 0.0, 1.0);
     p.fullyTransparent = p.opacity <= 0.0;
     p.invScaleX = 1.0 / safeScale(t.scaleX);
     p.invScaleY = 1.0 / safeScale(t.scaleY);
     double rad = t.rotationDeg * 3.14159265358979323846 / 180.0;
+    if (!std::isfinite(rad)) rad = t.rotationDeg * (3.14159265358979323846 / 180.0);
     p.cosR = std::cos(rad);
     p.sinR = std::sin(rad);
     p.anchorX = t.anchorX;
@@ -100,6 +117,7 @@ CpuRenderPlan plan(const RendererTransformState& t, int srcW, int srcH) {
     p.hasShadow = (p.shadowOpacity > 0.0 && p.opacity > 0.0);
     if (p.hasShadow) {
         double radShadow = t.shadowAngleDeg * 3.14159265358979323846 / 180.0;
+        if (!std::isfinite(radShadow)) radShadow = t.shadowAngleDeg * (3.14159265358979323846 / 180.0);
         p.shadowOffsetX = std::cos(radShadow) * t.shadowDistance;
         p.shadowOffsetY = std::sin(radShadow) * t.shadowDistance;
     }
@@ -107,10 +125,15 @@ CpuRenderPlan plan(const RendererTransformState& t, int srcW, int srcH) {
     // Stroke & Glow calculation
     p.strokeEnabled = t.strokeEnabled;
     p.strokeWidthPx = t.strokeWidth;
-    p.strokeColor1 = t.strokeColor1;
-    p.strokeColor2 = t.strokeColor2;
+    const auto unitColor=[](Pixel c){
+        return Pixel{std::clamp(c.r,0.0,1.0),std::clamp(c.g,0.0,1.0),
+                     std::clamp(c.b,0.0,1.0),std::clamp(c.a,0.0,1.0)};
+    };
+    p.strokeColor1 = unitColor(t.strokeColor1);
+    p.strokeColor2 = unitColor(t.strokeColor2);
     p.strokeGradientPhaseOffset = t.strokeGradientPhaseOffset;
-    const double gradientRadians=t.strokeGradientAngleDeg*3.14159265358979323846/180.0;
+    double gradientRadians=t.strokeGradientAngleDeg*3.14159265358979323846/180.0;
+    if (!std::isfinite(gradientRadians)) gradientRadians=t.strokeGradientAngleDeg*(3.14159265358979323846/180.0);
     p.strokeGradientDx=std::cos(gradientRadians);
     p.strokeGradientDy=std::sin(gradientRadians);
     p.hasStroke = p.strokeEnabled && p.strokeWidthPx > 0.0;
@@ -142,8 +165,18 @@ Pixel lerp(Pixel a, Pixel b, double f) {
 
 Pixel transparent() { return Pixel{}; }
 
+// Check floating-point coordinates *before* floor-to-int, not afterwards.
+// Huge finite points, scales close to zero and overshoot can otherwise exceed
+// the representable int range. The one-pixel fringe participates in bilinear
+// interpolation against the zero-padded source.
+bool canSample(const CpuRenderPlan& p, double x, double y) {
+    return std::isfinite(x) && std::isfinite(y) &&
+           x > -1.0 && y > -1.0 && x < p.srcW && y < p.srcH;
+}
+
 double evalCropMaskAlpha(const CpuRenderPlan& p, double sx, double sy) {
     if (!p.hasCropMask) return 1.0;
+    if (!std::isfinite(sx) || !std::isfinite(sy)) return 0.0;
     const double px = std::abs(sx - p.cropCenterX) - p.cropHalfInnerW;
     const double py = std::abs(sy - p.cropCenterY) - p.cropHalfInnerH;
     const double dx = std::max(px, 0.0);
@@ -165,12 +198,12 @@ double sampleTransformedAlphaAt(const CpuRenderPlan& p, Sampler sampler, void* u
         sx = rx * p.invScaleX + p.anchorX;
         sy = ry * p.invScaleY + p.anchorY;
     }
-    const int x0 = static_cast<int>(std::floor(sx));
-    const int y0 = static_cast<int>(std::floor(sy));
-    const int x1 = x0 + 1;
-    const int y1 = y0 + 1;
     double a = 0.0;
-    if (x0 >= -1 && y0 >= -1 && x0 <= p.srcW && y0 <= p.srcH) {
+    if (canSample(p, sx, sy)) {
+        const int x0 = static_cast<int>(std::floor(sx));
+        const int y0 = static_cast<int>(std::floor(sy));
+        const int x1 = x0 + 1;
+        const int y1 = y0 + 1;
         const double fx = sx - x0;
         const double fy = sy - y0;
         double a00 = (x0 >= 0 && x0 < p.srcW && y0 >= 0 && y0 < p.srcH) ? sampler(user, x0, y0).a : 0.0;
@@ -180,21 +213,20 @@ double sampleTransformedAlphaAt(const CpuRenderPlan& p, Sampler sampler, void* u
         double topA = a00 + (a10 - a00) * fx;
         double botA = a01 + (a11 - a01) * fx;
         a = topA + (botA - topA) * fy;
-    } else if (p.identityTransform && px >= 0 && px < p.srcW && py >= 0 && py < p.srcH) {
-        a = sampler(user, static_cast<int>(px), static_cast<int>(py)).a;
     }
     return a * evalCropMaskAlpha(p, sx, sy) * p.opacity;
 }
 
 }  // namespace
 
-static void renderContent(const CpuRenderPlan& p, Sampler sampler, void* user,
-            int outW, int outH, Pixel* out) {
+static void renderContentRows(const CpuRenderPlan& p, Sampler sampler, void* user,
+            int outW, int firstRow, int endRow, Pixel* out) {
     if (p.fullyTransparent) {
-        for (int i = 0; i < outW * outH; ++i) out[i] = Pixel{};
+        std::fill(out+static_cast<size_t>(firstRow)*outW,
+                  out+static_cast<size_t>(endRow)*outW,Pixel{});
         return;
     }
-    for (int y = 0; y < outH; ++y) {
+    for (int y = firstRow; y < endRow; ++y) {
         for (int x = 0; x < outW; ++x) {
             Pixel result = transparent();
             double sx = static_cast<double>(x);
@@ -210,11 +242,11 @@ static void renderContent(const CpuRenderPlan& p, Sampler sampler, void* user,
                 sx = rx * p.invScaleX + p.anchorX;
                 sy = ry * p.invScaleY + p.anchorY;
 
-                const int x0 = static_cast<int>(std::floor(sx));
-                const int y0 = static_cast<int>(std::floor(sy));
-                const int x1 = x0 + 1;
-                const int y1 = y0 + 1;
-                if (x0 >= -1 && y0 >= -1 && x0 <= p.srcW && y0 <= p.srcH) {
+                if (canSample(p, sx, sy)) {
+                    const int x0 = static_cast<int>(std::floor(sx));
+                    const int y0 = static_cast<int>(std::floor(sy));
+                    const int x1 = x0 + 1;
+                    const int y1 = y0 + 1;
                     const double fx = sx - x0;
                     const double fy = sy - y0;
                     Pixel p00 = (x0 >= 0 && x0 < p.srcW && y0 >= 0 && y0 < p.srcH) ? sampler(user, x0, y0) : transparent();
@@ -247,7 +279,7 @@ static void renderContent(const CpuRenderPlan& p, Sampler sampler, void* user,
                 if (p.shadowSoftnessPx <= 0.0) {
                     shadowAlphaSum = sampleTransformedAlphaAt(p, sampler, user, shadowPx, shadowPy);
                 } else {
-                    const int radius = std::min(5, static_cast<int>(std::ceil(p.shadowSoftnessPx)));
+                    const int radius = static_cast<int>(std::clamp(std::ceil(p.shadowSoftnessPx),0.0,5.0));
                     int sampleCount = 0;
                     for (int dy = -radius; dy <= radius; ++dy) {
                         for (int dx = -radius; dx <= radius; ++dx) {
@@ -266,7 +298,7 @@ static void renderContent(const CpuRenderPlan& p, Sampler sampler, void* user,
                 result.a += shadowAlpha * invContentA;
             }
 
-            out[y * outW + x] = result;
+            out[static_cast<size_t>(y) * outW + x] = result;
         }
     }
 }
@@ -307,16 +339,20 @@ Pixel strokeAt(const CpuRenderPlan& p,double x,double y) {
     const double dx=x-p.translateX, dy=y-p.translateY;
     const double sx=(p.cosR*dx+p.sinR*dy)*p.invScaleX+p.anchorX;
     const double sy=(-p.sinR*dx+p.cosR*dy)*p.invScaleY+p.anchorY;
+    if(!std::isfinite(sx)||!std::isfinite(sy))return {};
     const double px=std::abs(sx-p.cropCenterX)-p.cropHalfInnerW;
     const double py=std::abs(sy-p.cropCenterY)-p.cropHalfInnerH;
     const double distance=std::hypot(std::max(px,0.0),std::max(py,0.0))+
                           std::min(std::max(px,py),0.0)-p.cornerRadiusPx;
     const double coverage=std::clamp(p.strokeWidthPx+0.5-std::abs(distance),0.0,1.0);
+    if(coverage<=0.0)return {};
     const double extent=std::max(1.0,std::abs(p.strokeGradientDx)*(p.cropMaxX-p.cropMinX)+
                                     std::abs(p.strokeGradientDy)*(p.cropMaxY-p.cropMinY));
     double mix=std::clamp(0.5+((sx-p.cropCenterX)*p.strokeGradientDx+
                               (sy-p.cropCenterY)*p.strokeGradientDy)/extent,0.0,1.0);
+    if(!std::isfinite(mix))return {};
     if(p.strokeGradientPhaseOffset!=0){mix+=p.strokeGradientPhaseOffset;mix-=std::floor(mix);}
+    if(!std::isfinite(mix))return {};
     Pixel color=lerp(p.strokeColor1,p.strokeColor2,mix);
     const double alpha=std::clamp(color.a,0.0,1.0)*coverage*p.opacity;
     return {std::clamp(color.r,0.0,1.0)*alpha,std::clamp(color.g,0.0,1.0)*alpha,
@@ -324,20 +360,26 @@ Pixel strokeAt(const CpuRenderPlan& p,double x,double y) {
 }
 }
 
-void render(const CpuRenderPlan& p, Sampler sampler, void* user,
-            int outW,int outH,Pixel* out) {
-    if(outW<=0||outH<=0||!out)return;
-    if(p.srcW<=0||p.srcH<=0||p.fullyTransparent){std::fill(out,out+static_cast<size_t>(outW)*outH,Pixel{});return;}
-    if(!p.hasStroke&&!p.hasGlow){renderContent(p,sampler,user,outW,outH,out);return;}
+bool renderRows(const CpuRenderPlan& p, Sampler sampler, void* user,
+            int outW,int outH,int firstRow,int rowCount,Pixel* out) {
+    if(outW<=0||outH<=0||!out||!sampler||firstRow<0||firstRow>outH||
+       rowCount<0||rowCount>outH-firstRow)return false;
+    if(p.hasGlow&&(firstRow!=0||rowCount!=outH))return false;
+    const int endRow=firstRow+rowCount;
+    if(p.srcW<=0||p.srcH<=0||p.fullyTransparent){
+        std::fill(out+static_cast<size_t>(firstRow)*outW,
+                  out+static_cast<size_t>(endRow)*outW,Pixel{});return true;
+    }
+    if(!p.hasStroke&&!p.hasGlow){renderContentRows(p,sampler,user,outW,firstRow,endRow,out);return true;}
     CpuRenderPlan content=p;content.hasShadow=false;
-    renderContent(content,sampler,user,outW,outH,out);
+    renderContentRows(content,sampler,user,outW,firstRow,endRow,out);
     std::vector<double> glow;
     if(p.hasGlow){
         const int radius=static_cast<int>(std::clamp(std::ceil(p.glowRadiusPx),0.0,
                                                    static_cast<double>(std::max(outW,outH))));
         glow=blurAlpha(out,outW,outH,radius);
     }
-    for(int y=0;y<outH;++y)for(int x=0;x<outW;++x){
+    for(int y=firstRow;y<endRow;++y)for(int x=0;x<outW;++x){
         Pixel background;
         if(p.hasShadow){
             const int radius=static_cast<int>(std::clamp(std::ceil(p.shadowSoftnessPx),0.0,5.0));
@@ -351,6 +393,12 @@ void render(const CpuRenderPlan& p, Sampler sampler, void* user,
         if(p.hasStroke)background=over(strokeAt(p,x,y),background);
         out[index]=over(out[index],background);
     }
+    return true;
+}
+
+void render(const CpuRenderPlan& p, Sampler sampler, void* user,
+            int outW,int outH,Pixel* out) {
+    (void)renderRows(p,sampler,user,outW,outH,0,outH,out);
 }
 
 }  // namespace statemotion

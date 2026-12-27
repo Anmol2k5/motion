@@ -5,9 +5,7 @@ panel for Adobe Premiere Pro.
 
 ## Status
 
-StateMotion is a development alpha with a C++17 renderer, optional OpenCL GPU processing and a UXP panel
-for Premiere Pro 26.3+. The current code needs a fresh Windows native rebuild
-and Adobe host certification before release.
+StateMotion is an engineering/QA candidate with a C++17 renderer, optional standalone OpenCL compute and a UXP panel for Premiere Pro 26.3+. It is **not yet commercially release-certified**. The production status and real-host acceptance requirements are tracked in [PRODUCTION_STATUS.md](PRODUCTION_STATUS.md) and the [host acceptance checklist](docs/releases/production-host-acceptance.md).
 
 Implemented development workflow:
 
@@ -47,9 +45,15 @@ See [development installation](docs/releases/v0.1-alpha-installation.md).
 
 ### OpenCL rendering
 
-The Windows effect tries the system OpenCL 1.2 driver on a GPU that supports double precision. It uploads premultiplied pixels from the Adobe software render callback and reads back the result. It uses the CPU when unavailable, busy or unsuccessful. This path still incurs host memory transfers. Set `STATEMOTION_DISABLE_OPENCL=1` before starting Premiere to force CPU rendering. See [desktop checks](docs/releases/v0.1-alpha-desktop-smoke.md) for comparison steps.
+The Windows effect tries the system OpenCL 1.2 driver on a GPU that supports double precision. It uploads premultiplied pixels from the Adobe software render callback and reads back the result. It uses a bounded multithreaded CPU renderer when unavailable, busy or unsuccessful (neighbourhood-dependent glow remains full-frame serial). Compute allocations reuse size-matched buffers, check kernel parity and retire failed devices with bounded retries. This path still incurs host memory transfers; it is not Premiere's GPU-resident CUDA/Metal extension. Set `STATEMOTION_DISABLE_OPENCL=1` before starting Premiere to force CPU rendering. See [measured SDK-free performance and scope](docs/research/production-render-backends.md) and [desktop checks](docs/releases/v0.1-alpha-desktop-smoke.md).
 
 See the [walkthrough comparison](docs/research/motion-panel-observations.md) for outstanding verification.
+
+### Licensing and distribution
+
+The local [licensing service and native activation utility](licensing/README.md) support signed leases, trial/activation/transfer, renewal and revocation, authenticated payment webhooks and local protected installation state. No commercial server, paid checkout or production pins are configured by default. Development builds are explicitly labelled and are not valid commercial candidates. A commercial output build requires owner-configured public signing pins and a matching crypto dependency, and applies a native watermark for missing/expired grants after CPU and standalone OpenCL render paths. The standalone activation utility is the supported integration target; the panel must not report a license verified until a trusted native bridge is actually available.
+
+The complete preset verification runs the production CPU renderer across all 105 bundled presets in 2,520 scenarios. See [motion quality](docs/motion-quality-validation.md) for the test and scope. Real Premiere/AME export, saved-project reopen, licensing on Windows, and the clean-machine installer remain separate gates.
 
 ## Clean-room development
 
@@ -96,8 +100,7 @@ current logs under `build/verification/`. The panel ZIP is
 Tool after building/installing the matching native effect.
 
 On Windows, `node tools/build-native.mjs --check` checks native prerequisites;
-`node tools/build-native.mjs` performs an isolated rebuild and records binary
-hashes, build logs and an untested desktop checklist.
+`node tools/build-native.mjs` performs an isolated development rebuild and records binary hashes, component version, build logs and an untested desktop checklist. Use `--toolset=v143` only when the installed VS 2022 toolset is the intended x64 build environment. The explicit `--commercial` profile requires public pin/header and crypto prerequisites; that profile is not itself release certification.
 
 See [installation](docs/releases/v0.1-alpha-installation.md) and
 [host certification status](docs/releases/v0.1-alpha-host-status.md). Native build,

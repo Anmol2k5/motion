@@ -16,8 +16,15 @@ inline double4 content(__global const double4* src,int sw,int sh,__global const 
         double sx=(p[2]*dx+p[3]*dy)*p[0]+p[4];
         double sy=(-p[3]*dx+p[2]*dy)*p[1]+p[5];
         if(p[15]!=0.0){sx=x;sy=y;}
+        // A huge but finite transform can overflow the inverse pixel mapping.
+        // Never floor-cast nonfinite values or accidentally draw a stroke when
+        // OpenCL fmax/clamp discards NaN. Match the software zero contribution.
+        if(!isfinite(sx)||!isfinite(sy)){
+            *geometry=(double3)(0.0,0.0,INFINITY);
+            return (double4)(0.0);
+        }
         double4 pixel=(double4)(0.0);
-        if(sx>=-1&&sy>=-1&&sx<sw&&sy<sh){
+        if(sx>-1&&sy>-1&&sx<sw&&sy<sh){
             int u=(int)floor(sx),v=(int)floor(sy);
             double4 a=mix(at(src,sw,sh,u,v),at(src,sw,sh,u+1,v),sx-u);
             double4 b=mix(at(src,sw,sh,u,v+1),at(src,sw,sh,u+1,v+1),sx-u);
@@ -80,13 +87,15 @@ __kernel void composite(__global const double4* src,__global double4* dst,
             double a=clamp(glow[index]*p[33],0.0,1.0);
             background=(double4)(a)+background*(1.0-a);
         }
-        if(p[16]>0.0){
+        if(p[16]>0.0&&isfinite(distance)){
             double coverage=clamp(p[16]+0.5-fabs(distance),0.0,1.0);
+            if(coverage>0.0){
             double t=clamp(0.5+((sx-p[9])*p[17]+(sy-p[10])*p[18])/p[19],0.0,1.0);
             if(p[20]!=0.0){t+=p[20];t-=floor(t);}
             double4 color=clamp(mix(vload4(0,p+21),vload4(0,p+25),t),0.0,1.0);
             double alpha=color.w*coverage*p[8];
             background=(double4)(color.xyz*alpha,alpha)+background*(1.0-alpha);
+            }
         }
         total+=pixel+background*(1.0-pixel.w);
     }

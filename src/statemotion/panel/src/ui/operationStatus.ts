@@ -3,6 +3,7 @@ export class OperationStatus {
   readonly element:HTMLElement;
   private busy=false;
   constructor(private scope:HTMLElement){this.element=el('p',{class:'sm-operation-status',role:'status','aria-live':'polite'});}
+  isBusy():boolean{return this.busy;}
   async run(action:()=>Promise<void>):Promise<void>{
     if(this.busy)return;
     this.busy=true;this.element.textContent='Working…';

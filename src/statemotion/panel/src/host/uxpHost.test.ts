@@ -2,6 +2,7 @@ import assert from 'node:assert';
 import { UxpHostBridge } from './uxpHost.ts';
 import { BINDINGS } from '../../../../../shared/generated/parameterBindings.ts';
 
+let locked=false;
 const MATCH = 'AE.io.github.anmol2k5.statemotion.effect';
 const values = BINDINGS.map((binding) => binding.defaultVal);
 
@@ -9,9 +10,9 @@ function param(index: number) {
   return {
     displayName: BINDINGS[index].wireName,
     async getStartValue() { return { value: { value: values[index] } }; },
-    createKeyframe(value: unknown) { return { value: { value } }; },
+    createKeyframe(value: unknown) { assert.ok(locked,'keyframe creation must be locked');return { value: { value } }; },
     createSetValueAction(keyframe: any) {
-      return { run: () => { values[index] = keyframe.value.value; } };
+      assert.ok(locked,'action creation must be locked');return { run: () => { values[index] = keyframe.value.value; } };
     },
   };
 }
@@ -36,8 +37,9 @@ const project = {
       },
     };
   },
+  lockedAccess(callback:()=>void){assert.ok(!locked);locked=true;try{callback();}finally{locked=false;}},
   executeTransaction(callback: (compound: any) => void) {
-    callback({ addAction(action: any) { action.run(); return true; }, empty: false });
+    assert.ok(locked,'transaction must execute under the same lock');callback({ addAction(action: any) { action.run(); return true; }, empty: false });
     return true;
   },
 };

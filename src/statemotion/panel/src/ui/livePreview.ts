@@ -1,17 +1,37 @@
 import {el} from './components.ts';
 import {sequenceFrame} from '../host/sequenceFrame.ts';
+import {createSequenceNavigation,type SequenceNavigation,type SequenceRange} from '../host/sequenceNavigation.ts';
 
-export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequenceFrame){
+export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequenceFrame,navigation?:SequenceNavigation){
  const toggle=el('button',{text:'Live sequence','aria-pressed':'false','data-action':'live'});
  const image=el('img',{class:'sm-live-image',alt:'Active sequence at playhead'});
  const message=el('small',{role:'status'});
- const live=el('div',{class:'sm-live'},[image,message]);
+ const seek=el('input',{type:'range',min:'0',max:'1000',value:'0','aria-label':'Seek Premiere sequence playhead'});
+ seek.disabled=true;
+ const seekLabel=el('small',{text:'Timeline seek unavailable'});
+ const seekRow=el('label',{class:'sm-timeline-seek', 'aria-label':'Sequence playhead'},[seekLabel,seek]);
+ const live=el('div',{class:'sm-live'},[image,message,seekRow]);
  const panel=el('div',{class:'sm-monitor'},[toggle,sample,live]);
  live.style.display='none';
  let timer:ReturnType<typeof setTimeout>|undefined;
- let active=false,pending=false,revision=0,lastKey:string|undefined,lastRead=0;
+ let active=false,pending=false,seeking=false,dragging=false,revision=0,lastKey:string|undefined,lastRead=0;
+ let range:SequenceRange|undefined;
+ let nav=navigation;
+ if(!nav)try{nav=createSequenceNavigation();}catch{/* genuine host unavailable */}
+ seekRow.style.display=nav?'':'none';
+ const showRange=(value:SequenceRange)=>{
+  range=value;
+  seek.disabled=!active||seeking;
+  if(!dragging){
+   seek.value=String(Math.round(Math.min(1,value.positionSeconds/value.endSeconds)*1000));
+   seekLabel.textContent='Playhead '+value.positionSeconds.toFixed(2)+' s / '+value.endSeconds.toFixed(2)+' s';
+  }
+ };
+ function unavailableSeek(){
+  range=undefined;seek.disabled=true;seekLabel.textContent='Timeline seek unavailable';
+ }
  function stop(){
-  active=false;revision++;clearTimeout(timer);lastKey=undefined;
+  active=false;dragging=false;revision++;clearTimeout(timer);lastKey=undefined;unavailableSeek();
   toggle.setAttribute('aria-pressed','false');toggle.textContent='Live sequence';
   live.style.display='none';sample.style.display='';
   image.removeAttribute?.('src');
@@ -21,13 +41,17 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
  }
  async function poll(){
   clearTimeout(timer);
-  if(!active||pending)return;
+  if(!active||pending||seeking)return;
   if(panel.isConnected===false){stop();return;}
   const request=revision;
   pending=true;
   try{
    if(!document.hidden){
     const frame=await capture(Date.now()-lastRead<2000?lastKey:undefined);
+    if(nav&&request===revision&&active&&!dragging){
+      try{const state=await nav.read();if(request===revision&&active)showRange(state);}
+      catch{if(request===revision&&active)unavailableSeek();}
+    }
     if(frame&&request===revision&&active){
      lastKey=frame.key;lastRead=Date.now();
      image.setAttribute('src',frame.url);
@@ -37,9 +61,27 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
   }catch{if(request===revision)unavailable();}
   finally{
    pending=false;
-   if(active)timer=setTimeout(poll,request===revision?250:0);
+   if(active&&!seeking)timer=setTimeout(poll,request===revision?250:0);
   }
  }
+ seek.addEventListener('input',()=>{
+  if(!active||!range||seeking)return;
+  dragging=true;seekLabel.textContent='Seek to '+(Number(seek.value)/1000*range.endSeconds).toFixed(2)+' s on release';
+ });
+ seek.addEventListener('blur',()=>{if(dragging&&!seeking){dragging=false;if(range)showRange(range);}});
+ seek.addEventListener('change',async()=>{
+  if(!active||!range||seeking||!nav)return;
+  const fraction=Number(seek.value)/1000,expected=range,request=++revision;
+  seeking=true;dragging=false;seek.disabled=true;clearTimeout(timer);lastKey=undefined;
+  try{
+   const result=await nav.seek(expected,fraction,()=>active&&request===revision&&panel.isConnected!==false);
+   if(active&&request===revision){seeking=false;showRange(result);message.textContent='Playhead verified · sampling…';}
+  }catch{
+   if(active&&request===revision){unavailableSeek();message.textContent='Seek not verified. Reading current playhead…';}
+  }finally{
+   seeking=false;if(active){clearTimeout(timer);timer=setTimeout(poll,0);}
+  }
+ });
  image.addEventListener('error',()=>{if(active)unavailable();});
  toggle.addEventListener('click',()=>{
   if(active){stop();return;}

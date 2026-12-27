@@ -16,10 +16,15 @@ import type { StateMotionPreset, CanonicalStateMotionConfig, ParameterValue } fr
 
 export interface ClipRef {
   clipId: string;
+  /** Ephemeral identity of an explicitly chosen effect instance. Never saved to a preset. */
+  effectId?:string;
 }
+export interface InstanceChoice {clip:ClipRef;targets:ClipRef[];}
 
 export interface HostBridge {
   sequenceClips?():Promise<ClipRef[]>;
+  watchChanges?(listener:()=>void):()=>void;
+  effectInstances?(clip:ClipRef):Promise<ClipRef[]>;
   selectClips?(clips:ClipRef[]):Promise<void>;
   getSelection(): Promise<ClipRef[]>;
   hasStateMotionEffect(clip: ClipRef): Promise<boolean>;
@@ -37,6 +42,7 @@ export interface HostBridge {
 export interface DetectResult {
   supported: ClipRef[];
   unsupported: ClipRef[];
+  multipleInstances?:InstanceChoice[];
 }
 
 export interface ApplyReport {
@@ -66,14 +72,26 @@ export class PremiereAdapter {
     if(compat.level===CompatLevel.ReadOnly)throw new ContractReadOnly(compat.reasons);
     if(compat.level!==CompatLevel.Ok)throw new ContractIncompatible(compat.reasons);
   }
-  async detectSelection():Promise<DetectResult>{
-    const supported:ClipRef[]=[],unsupported:ClipRef[]=[];
-    for(const clip of await this.host.getSelection()){
-      const has=await this.host.hasStateMotionEffect(clip);
-      const compat=checkCompatibility(await this.host.getContract(clip));
-      (has&&compat.level===CompatLevel.Ok?supported:unsupported).push(clip);
+  watchChanges(listener:()=>void):()=>void {return this.host.watchChanges?.(listener)??(()=>{});}
+  async detectSelection(choices:ReadonlyMap<string,string>=new Map()):Promise<DetectResult>{
+    const supported:ClipRef[]=[],unsupported:ClipRef[]=[],multipleInstances:InstanceChoice[]=[];
+    const selected=await this.host.getSelection();
+    for(const clip of selected){
+      const instances=await this.host.effectInstances?.(clip);
+      let target=clip;
+      if(instances&&instances.length>1){
+        multipleInstances.push({clip,targets:instances});
+        // Exact instance selection is only for one selected clip. Batch edits
+        // must never silently operate on the first of several native effects.
+        const choice=selected.length===1?instances.find(x=>x.effectId===choices.get(clip.clipId)):undefined;
+        if(!choice){unsupported.push(clip);continue;}
+        target=choice;
+      }
+      const has=instances?instances.length>0:await this.host.hasStateMotionEffect(target);
+      const compat=checkCompatibility(await this.host.getContract(target));
+      (has&&compat.level===CompatLevel.Ok?supported:unsupported).push(target);
     }
-    return {supported,unsupported};
+    return {supported,unsupported,...(multipleInstances.length?{multipleInstances}:{})};
   }
   async addMissing(clips:ClipRef[]):Promise<ApplyReport>{
     return this.exclusive(async()=>{
@@ -96,10 +114,10 @@ export class PremiereAdapter {
       return report;
     });
   }
-  async applyPresetToSelection(preset:StateMotionPreset,selectionClipIds?:string[]):Promise<ApplyReport>{
+  async applyPresetToSelection(preset:StateMotionPreset,selectionClipIds?:string[],instanceTargets?:ReadonlyMap<string,string>):Promise<ApplyReport>{
     return this.exclusive(async()=>{
       const selected=await this.host.getSelection();
-      const clips=selectionClipIds?selectionClipIds.map(clipId=>({clipId})):selected;
+      const clips=selectionClipIds?selectionClipIds.map(clipId=>({clipId,...(instanceTargets?.has(clipId)?{effectId:instanceTargets.get(clipId)}:{})})):selected;
       const report:ApplyReport={applied:[],skipped:[],failed:[],reasons:{}};
       const validation=validatePreset(preset);
       const values:Record<string,ParameterValue>={};
@@ -109,7 +127,11 @@ export class PremiereAdapter {
           if(!validation.ok)throw new Error('Invalid or incompatible preset');
           if(!selected.some(c=>c.clipId===clip.clipId))throw new Error('Selection changed');
           await this.transaction('StateMotion: apply '+preset.name,clip,async()=>{
-            if(!(await this.host.hasStateMotionEffect(clip)))await this.host.applyEffect(clip);
+            if(clip.effectId&&selected.length!==1)throw new Error('Select a single effect instance');
+            if(!(await this.host.hasStateMotionEffect(clip))){
+              if(clip.effectId)throw new Error('Effect instance changed');
+              await this.host.applyEffect(clip);
+            }
             await this.assertCompatible(clip);
             for(const [id,value] of Object.entries(values)){
               const binding=getBinding(id)!;
@@ -126,6 +148,7 @@ export class PremiereAdapter {
   async getContract(clip:ClipRef){return this.host.getContract(clip);}
   async findMatches(source:ClipRef,baseline:ParameterValues){
     await this.assertSelected(source);
+    if(source.effectId)throw Error('Batch matching requires one unambiguous StateMotion instance per clip');
     if(!this.host.sequenceClips)throw Error('Sequence access unavailable');
     const matches:ClipRef[]=[];
     for(const clip of await this.host.sequenceClips()){
@@ -199,9 +222,13 @@ export class PremiereAdapter {
       await this.transaction('StateMotion: '+label,clip,async()=>{for(const [id,value] of Object.entries(values))await this.host.writeLogical(clip,id,value);});
     });
   }
-  async runSelectionAction(action:'swap'|'copy-a-b'|'copy-b-a'|'remove',clips:ClipRef[]):Promise<ApplyReport>{
+  async runSelectionAction(action:'swap'|'copy-a-b'|'copy-b-a'|'remove'|'reset',clips:ClipRef[]):Promise<ApplyReport>{
     const report:ApplyReport={applied:[],skipped:[],failed:[],reasons:{}};
-    for(const clip of clips){try{if(action==='remove')await this.removeEffect(clip);else await this.updateStates(clip,action);report.applied.push(clip.clipId);}catch{report.failed.push(clip.clipId);report.reasons[clip.clipId]='Operation failed; retry this clip';}}
+    for(const clip of clips){try{if(action==='remove')await this.removeEffect(clip);else if(action==='reset'){
+      const defaults:ParameterValues={};
+      for(const id of LOGICAL_IDS)if(isCreative(id))defaults[id]=canonicalDefault(id)!;
+      await this.writeParameters(clip,defaults);
+    }else await this.updateStates(clip,action);report.applied.push(clip.clipId);}catch{report.failed.push(clip.clipId);report.reasons[clip.clipId]='Operation failed; retry this clip';}}
     return report;
   }
 }

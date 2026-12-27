@@ -7,7 +7,7 @@ const component={getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effec
 }};
 const item={getComponentChain:async()=>({getComponentCount:()=>1,getComponentAtIndex:()=>component,createAppendComponentAction:()=>{}})};
 let commits=0;
-const project={getActiveSequence:async()=>({getSelection:async()=>({getTrackItems:async()=>[item]})}),executeTransaction:(f:any)=>{commits++;f({addAction:(a:any)=>{a.run();return true;}});return true;}};
+const project={getActiveSequence:async()=>({getSelection:async()=>({getTrackItems:async()=>[item]})}),lockedAccess:(f:()=>void)=>f(),executeTransaction:(f:any)=>{commits++;f({addAction:(a:any)=>{a.run();return true;}});return true;}};
 class Color {constructor(public red:number,public green:number,public blue:number,public alpha:number){}}
 const bridge=new UxpHostBridge({Project:{getActiveProject:async()=>project},Color} as never);
 const [clip]=await bridge.getSelection();

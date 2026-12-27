@@ -57,6 +57,9 @@
          be committed. A clean clone is configured by pointing this variable at a
          separately installed official Adobe After Effects Effect SDK. -->
     <STATEMOTION_SDK Condition="'$(STATEMOTION_SDK)'==''">$(STATEMOTION_SDK)</STATEMOTION_SDK>
+    <!-- Modern C++ standard headers must precede the Adobe SDK Win folder,
+         which contains a legacy stdint.h lacking INTMAX_MAX. Do not modify
+         the separately installed Adobe SDK. -->
     <SM_SDK_HEADERS>$(STATEMOTION_SDK)\Examples\Headers</SM_SDK_HEADERS>
     <SM_SDK_HEADERS_SP>$(STATEMOTION_SDK)\Examples\Headers\SP</SM_SDK_HEADERS_SP>
     <SM_SDK_HEADERS_WIN>$(STATEMOTION_SDK)\Examples\Headers\Win</SM_SDK_HEADERS_WIN>
@@ -65,8 +68,8 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SM_SDK_HEADERS);$(SM_SDK_HEADERS_SP);$(SM_SDK_HEADERS_WIN);$(SM_SDK_RESOURCES);$(SM_SDK_UTIL);$(MSBuildProjectDirectory)\..\..\..\shared\generated;$(MSBuildProjectDirectory)\..\renderer;$(MSBuildProjectDirectory)\..\progress;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>MSWindows;WIN32;_DEBUG;_WINDOWS;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(VCToolsInstallDir)include;$(SM_SDK_HEADERS);$(SM_SDK_HEADERS_SP);$(SM_SDK_HEADERS_WIN);$(SM_SDK_RESOURCES);$(SM_SDK_UTIL);$(MSBuildProjectDirectory)\..\..\..\shared\generated;$(MSBuildProjectDirectory)\..\renderer;$(MSBuildProjectDirectory)\..\progress;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>MSWindows;WIN32;NOMINMAX;_DEBUG;_WINDOWS;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <StructMemberAlignment>8Bytes</StructMemberAlignment>
       <WarningLevel>Level3</WarningLevel>
@@ -90,8 +93,8 @@ if errorlevel 1 exit /b 1</Command>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SM_SDK_HEADERS);$(SM_SDK_HEADERS_SP);$(SM_SDK_HEADERS_WIN);$(SM_SDK_RESOURCES);$(SM_SDK_UTIL);$(MSBuildProjectDirectory)\..\..\..\shared\generated;$(MSBuildProjectDirectory)\..\renderer;$(MSBuildProjectDirectory)\..\progress;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>MSWindows;WIN32;NDEBUG;_WINDOWS;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(VCToolsInstallDir)include;$(SM_SDK_HEADERS);$(SM_SDK_HEADERS_SP);$(SM_SDK_HEADERS_WIN);$(SM_SDK_RESOURCES);$(SM_SDK_UTIL);$(MSBuildProjectDirectory)\..\..\..\shared\generated;$(MSBuildProjectDirectory)\..\renderer;$(MSBuildProjectDirectory)\..\progress;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>MSWindows;WIN32;NOMINMAX;NDEBUG;_WINDOWS;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <StructMemberAlignment>8Bytes</StructMemberAlignment>
       <WarningLevel>Level3</WarningLevel>
@@ -135,6 +138,30 @@ if errorlevel 1 exit /b 1</Command>
   <ItemGroup>
     <ResourceCompile Include="statemotion_effect.rc" />
   </ItemGroup>
+  <!-- Commercial packaging is opt-in, never inferred from Release alone.
+       OpenSSL and the public key pin file must come from the release owner.
+       Keep both developer and commercial binaries explicitly distinguished. -->
+  <ItemDefinitionGroup Condition="'$(SMCommercialLicense)'=='true'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(STATEMOTION_OPENSSL_ROOT)\include;$(STATEMOTION_LICENSE_PIN_DIR);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>STATEMOTION_COMMERCIAL_LICENSE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(STATEMOTION_OPENSSL_CRYPTO_LIB);crypt32.lib;shell32.lib;ole32.lib;uuid.lib;ws2_32.lib;advapi32.lib;user32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <Target Name="ValidateStateMotionCommercialSettings" BeforeTargets="PrepareForBuild" Condition="'$(SMCommercialLicense)'=='true'">
+    <Error Condition="'$(Configuration)'!='Release'" Text="Commercial StateMotion requires Release configuration." />
+    <Error Condition="'$(STATEMOTION_LICENSE_PIN_DIR)'=='' Or !Exists('$(STATEMOTION_LICENSE_PIN_DIR)\statemotion_release_pins.hpp')" Text="Commercial release requires an owner-provisioned public key pin header." />
+    <Error Condition="'$(STATEMOTION_OPENSSL_ROOT)'=='' Or !Exists('$(STATEMOTION_OPENSSL_ROOT)\include\openssl\evp.h')" Text="Commercial release requires official OpenSSL 3 headers." />
+    <Error Condition="'$(STATEMOTION_OPENSSL_CRYPTO_LIB)'=='' Or !Exists('$(STATEMOTION_OPENSSL_CRYPTO_LIB)')" Text="Commercial release requires a matching libcrypto x64 library." />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
 </Project>

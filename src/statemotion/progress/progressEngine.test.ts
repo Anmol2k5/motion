@@ -172,6 +172,20 @@ console.log('== easing parity: spring + bounce fixtures (TS) ==');
   }
   check(evaluateEasing(EasingMode.BOUNCE,hang,0.625)===0.53125,'hang flattens apex');
   check(evaluateEasing(EasingMode.BOUNCE,hang,0.75)===0.5,'hang preserves height');
+  for(const key of ['springFrequency','springDamping','springInitialVelocity'] as const)
+    for(const value of [NaN,Infinity,-Infinity])
+      check(evaluateEasing(EasingMode.SPRING,{...hang,[key]:value},.4)===.4,
+        'invalid explicit spring '+key+' falls back to linear');
+  check(evaluateEasing(EasingMode.SPRING,{...hang,springFrequency:Number.MAX_VALUE},.4)===.4,
+    'overflowing finite spring falls back to linear');
+  check(evaluateEasing(EasingMode.CUSTOM,{...hang,x2:1.5},.4)===.4,'out-of-range custom curve fallback');
+  for(const anticipation of [.03,.17,.33,.83,1])
+    for(const overshoot of [0,.17,.33,.86,1])
+      for(let mode=0;mode<=6;++mode){
+        const curve={...hang,anticipation,overshoot};
+        check(evaluateEasing(mode,curve,0)===0&&evaluateEasing(mode,curve,1)===1,
+          'shaped exact endpoints '+mode+' '+anticipation+'/'+overshoot);
+      }
   for (const c of fx.bounce as Json[]) {
     const curve: EasingCurve = { x1: 0, y1: 0, x2: 1, y2: 1,
       springFrequency: 1, springDamping: 0.5, springInitialVelocity: 0,

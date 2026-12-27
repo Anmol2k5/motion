@@ -15,6 +15,7 @@ using namespace statemotion;
 #include <string>
 #include <vector>
 #include <map>
+#include <limits>
 
 namespace {
 
@@ -258,6 +259,21 @@ int main() {
         check(statemotion::evaluateEasing(EasingMode::SPRING,bad,0.4)==0.4,"invalid spring falls back to linear");
         bad.bounceCount = NAN;
         check(statemotion::evaluateEasing(EasingMode::BOUNCE,bad,0.4)==0.4,"invalid bounce falls back to linear");
+        bad.springInitialVelocity=0;bad.springFrequency=std::numeric_limits<double>::max();
+        check(statemotion::evaluateEasing(EasingMode::SPRING,bad,0.4)==0.4,"overflowing finite spring falls back to linear");
+        EasingCurve outside;
+        outside.x2=1.5;
+        check(statemotion::evaluateEasing(EasingMode::CUSTOM,outside,0.4)==0.4,"out-of-range custom curve fallback");
+        for (double a : {.03,.17,.33,.83,1.0}) {
+            for (double b : {0.0,.17,.33,.86,1.0}) {
+                EasingCurve shaped;
+                shaped.anticipation=a;shaped.overshoot=b;
+                for(int mode=0;mode<=6;++mode)
+                    check(statemotion::evaluateEasing(static_cast<EasingMode>(mode),shaped,0)==0 &&
+                          statemotion::evaluateEasing(static_cast<EasingMode>(mode),shaped,1)==1,
+                          "shaped endpoints exactly 0/1 across amplitudes");
+            }
+        }
     }
     if (failures) { std::printf("\nFAILED: %d failures\n", failures); return 1; }
     std::printf("\nALL PASSED: 0 failures\n");

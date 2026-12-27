@@ -287,3 +287,18 @@ button:focus, input:focus, select:focus, .sm-card:focus { outline: 2px solid var
 .sm-live-image { display:block; width:100%; max-height:280px; object-fit:contain; margin:6px 0; background:#101014; }
 .sm-live small { color:#ccc; }
 .sm-shape { flex:1; min-width:62px; max-width:180px; accent-color:#ad79f6; }
+
+/* Native-backed license center. Match the dock's narrow visual rhythm. */
+.sm-license { display:flex; flex-direction:column; gap:10px; padding:14px; }
+.sm-license-heading { margin:0; font-size:14px; font-weight:600; }
+.sm-license-status { background:var(--sm-bg-2); border:1px solid var(--sm-border); border-radius:6px; padding:12px; }
+.sm-license-detail { color:var(--sm-text-dim); line-height:1.5; margin:6px 0; overflow-wrap:anywhere; }
+.sm-license-expiry { color:var(--sm-accent); margin:6px 0 0; }
+.sm-license-actions { display:flex; flex-direction:column; gap:6px; }
+.sm-license-key { display:flex; flex-direction:column; gap:6px; color:var(--sm-text-dim); }
+.sm-license button:focus-visible { outline:1px solid var(--sm-accent); outline-offset:2px; }
+.sm-canvas-tools { display:flex; flex-wrap:wrap; gap:5px; padding:5px 0; }
+.sm-canvas-tools button { flex:1 1 auto; }
+.sm-canvas-tools button[aria-pressed="true"] { border-color:var(--sm-accent); color:var(--sm-text); }
+.sm-instance-picker { display:flex; flex-direction:column; gap:6px; padding:10px 12px; color:var(--sm-text-dim); }
+.sm-timeline-seek { display:flex; flex-direction:column; gap:4px; color:var(--sm-text-dim); padding:6px 0; }
