@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {supportsKeyframePreset} from './keyframeCompatibility.ts';
+import {BUNDLED_PRESETS} from '../starter/bundledPresets.ts';
+const candidates=BUNDLED_PRESETS.filter(supportsKeyframePreset);
+assert.equal(BUNDLED_PRESETS.length,105);
+assert.equal(candidates.length,57,'Preserve all 57 previously compatible standalone Keys presets');
+assert.equal(supportsKeyframePreset({parameters:{'transform.scaleX.a':2,'transform.scaleY.a':1}}),false);
+assert.equal(supportsKeyframePreset({parameters:{'transform.opacity.a':0,'stroke.enabled.b':true}}),false);
+assert.equal(supportsKeyframePreset({parameters:{'transform.anchor.a':{x:.2,y:.2}}}),false);
+assert.equal(supportsKeyframePreset({parameters:{'transition.durationSeconds':1}}),false);
+console.log('PASS 57 native-keyframe preset candidates, with unsupported properties excluded');
