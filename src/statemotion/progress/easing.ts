@@ -26,6 +26,8 @@ export interface EasingCurve {
   bounceHeightDecay: number;
   bounceTimeDecay: number;
   bounceHangTime: number;
+  anticipation?: number;
+  overshoot?: number;
 }
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -74,7 +76,19 @@ function solveBezierT(targetX: number, x1: number, x2: number): number {
   return t;
 }
 
-export function evaluateEasing(
+export function evaluateEasing(mode:EasingMode,curve:EasingCurve,linear:number):number {
+  if(!finite(linear))return 0;
+  const a=Number.isFinite(curve.anticipation)?clamp01(curve.anticipation!):0;
+  const b=Number.isFinite(curve.overshoot)?clamp01(curve.overshoot!):0;
+  if(!a&&!b)return baseEasing(mode,curve,linear);
+  const x=clamp01(linear),start=a>0?1/6:0,end=b>0?5/6:1;
+  const smooth=(t:number)=>t*t*(3-2*t);
+  if(x<start)return -a*smooth(x/start);
+  if(x>end)return 1+b*smooth((1-x)/(1-end));
+  return (1+a+b)*baseEasing(mode,curve,(x-start)/(end-start))-a;
+}
+
+function baseEasing(
   mode: EasingMode,
   curve: EasingCurve,
   linear: number,
@@ -134,6 +148,8 @@ export function evaluateEasing(
       }
     }
     case EasingMode.BOUNCE: {
+      if ([curve.bounceCount,curve.bounceHeightDecay,curve.bounceTimeDecay,curve.bounceHangTime]
+        .some(value=>value!==undefined&&!finite(value))) return x;
       if (x <= 0.0) return 0.0;
       if (x >= 1.0) return 1.0;
       
@@ -172,8 +188,8 @@ export function evaluateEasing(
               const localT = t - currentT;
               // Normalized time [-1, 1]
               const nT = localT / currentT;
-              // Parabola: 1 - currentH * (1 - nT^2)
-              return 1.0 - currentH * (1.0 - nT * nT);
+              // Flatten the apex while preserving impact times and peak height.
+              return 1.0 - currentH * (1.0 - Math.pow(Math.abs(nT), 2 + 4 * clamp01(curve.bounceHangTime ?? 0)));
           }
           t -= currentT * 2.0;
       }

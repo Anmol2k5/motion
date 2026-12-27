@@ -1,0 +1,39 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-inset-sw",
+  "name": "Inset SW",
+  "description": "Shrink into a floating rounded rectangle.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "picture in picture",
+    "inset",
+    "sw"
+  ],
+  "category": "Picture in Picture",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.position.b": {
+      "x": 0.19,
+      "y": 0.81
+    },
+    "transform.scaleX.b": 0.29,
+    "transform.scaleY.b": 0.29,
+    "transition.durationSeconds": 0.65,
+    "transition.easing": 2,
+    "crop.cornerRadius.b": 0.14,
+    "shadow.opacity.b": 0.6,
+    "shadow.distance.b": 12,
+    "shadow.softness.b": 18
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

@@ -163,6 +163,15 @@ console.log('== easing parity: spring + bounce fixtures (TS) ==');
     const got = evaluateEasing(EasingMode.SPRING, curve, c.progress);
     check(maxErr(got, c.eased) <= 1e-6, `spring fixture p=${c.progress}`);
   }
+  const hang:EasingCurve={x1:0,y1:0,x2:1,y2:1,springFrequency:1,springDamping:0.5,springInitialVelocity:0,
+    bounceCount:1,bounceHeightDecay:0.5,bounceTimeDecay:0.5,bounceHangTime:0.5};
+  for(let mode=0;mode<=6;mode++){
+    const at=(x:number)=>evaluateEasing(mode,{...hang,anticipation:.15,overshoot:.25},x);
+    check(at(0)===0&&at(1)===1,'shaped endpoints '+mode);
+    check(Math.abs(at(1/6)+.15)<1e-6&&Math.abs(at(5/6)-1.25)<1e-6,'shaped amplitudes '+mode);
+  }
+  check(evaluateEasing(EasingMode.BOUNCE,hang,0.625)===0.53125,'hang flattens apex');
+  check(evaluateEasing(EasingMode.BOUNCE,hang,0.75)===0.5,'hang preserves height');
   for (const c of fx.bounce as Json[]) {
     const curve: EasingCurve = { x1: 0, y1: 0, x2: 1, y2: 1,
       springFrequency: 1, springDamping: 0.5, springInitialVelocity: 0,

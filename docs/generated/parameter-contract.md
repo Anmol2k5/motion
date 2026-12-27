@@ -1,9 +1,9 @@
 # StateMotion Parameter Contract (generated)
 
 - schemaVersion: 1
-- bindingRevision: 5
-- parameterCount: 70
-- SHA-256: `156082aadbd4f0a4da0b94caf1100d94c2d43b1097b5c4ac9c813ded32f586be`
+- bindingRevision: 6
+- parameterCount: 72
+- SHA-256: `bf1bc008e54284df1258f6317a62d9efd149484209bbcc7fff5ce811975439a0`
 
 > GENERATED from shared/schema/parameter-contract.json. Do not edit by hand.
 
@@ -37,8 +37,8 @@
 | logicalId | diskId | wireName | nativeType | default | range | timeVariance | state |
 |---|---|---|---|---|---|---|---|
 | contract.schemaVersion | 1 | SM Schema Version | FLOAT_SLIDER | 1 | 1..9999 | static | metadata |
-| contract.parameterCount | 2 | SM Param Count | FLOAT_SLIDER | 70 | 1..9999 | static | metadata |
-| contract.bindingRevision | 3 | SM Binding Rev | FLOAT_SLIDER | 5 | 1..9999 | static | metadata |
+| contract.parameterCount | 2 | SM Param Count | FLOAT_SLIDER | 72 | 1..9999 | static | metadata |
+| contract.bindingRevision | 3 | SM Binding Rev | FLOAT_SLIDER | 6 | 1..9999 | static | metadata |
 | transition.mode | 50 | SM Mode | POPUP | 0 | ProgressMode | static | transition |
 | transition.alignment | 51 | SM Alignment | POPUP | 0 | AlignmentMode | static | transition |
 | transition.durationSeconds | 52 | SM Duration | FLOAT_SLIDER | 1 | 0..3600 | static | transition |
@@ -106,3 +106,5 @@
 | motionBlur.enabled | 300 | SM MBlur Enabled | CHECKBOX | false | n/a | static | transition |
 | motionBlur.shutterAngle | 301 | SM MBlur Angle | FLOAT_SLIDER | 180 | 0..720 | static | transition |
 | motionBlur.samples | 302 | SM MBlur Samples | FLOAT_SLIDER | 8 | 2..64 | static | transition |
+| transition.anticipation | 67 | SM Anticipation | FLOAT_SLIDER | 0 | 0..100 | static | transition |
+| transition.overshoot | 68 | SM Overshoot | FLOAT_SLIDER | 0 | 0..100 | static | transition |

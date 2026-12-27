@@ -1,0 +1,31 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-curtain-top",
+  "name": "Curtain Top",
+  "description": "Close toward one edge at the end of the clip.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "reveals",
+    "curtain",
+    "top"
+  ],
+  "category": "Reveals",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "crop.top.a": 1,
+    "transition.durationSeconds": 0.8,
+    "transition.mode": 1,
+    "transition.alignment": 1
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

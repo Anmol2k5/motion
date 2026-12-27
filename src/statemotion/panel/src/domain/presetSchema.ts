@@ -104,7 +104,7 @@ export function validatePreset(preset: unknown): ValidationResult {
 }
 
 // Historical contract pairs verified from committed schema history.
-const LEGACY_CONTRACTS=new Set(['1:20','2:25','2:43','3:60','3:67','4:70']);
+const LEGACY_CONTRACTS=new Set(['1:20','2:25','2:43','3:60','3:67','4:70','5:70']);
 export function migratePreset(raw: unknown): StateMotionPreset {
   if(!isRecord(raw)||raw.formatId!==FORMAT_ID)throw new Error('unsupported preset format');
   if(raw.schemaVersion!==0&&raw.schemaVersion!==CURRENT_SCHEMA_VERSION)throw new Error('unsupported schemaVersion');

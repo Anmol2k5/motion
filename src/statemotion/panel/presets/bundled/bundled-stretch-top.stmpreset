@@ -1,0 +1,36 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-stretch-top",
+  "name": "Stretch Top",
+  "description": "Expand from a thin strip along the travel axis.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "graphics",
+    "stretch",
+    "top"
+  ],
+  "category": "Graphics",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.position.a": {
+      "x": 0.5,
+      "y": -0.12
+    },
+    "transform.opacity.a": 0,
+    "transition.durationSeconds": 0.85,
+    "transform.scaleX.a": 0.87,
+    "transform.scaleY.a": 0.08,
+    "transition.easing": 2
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

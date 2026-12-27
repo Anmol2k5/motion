@@ -61,7 +61,7 @@ import { PARAMETER_COUNT } from '../domain/presetSchema.ts';
     'transform.opacity.b': 100,
     'contract.schemaVersion': 1,
     'contract.parameterCount': PARAMETER_COUNT,
-    'contract.bindingRevision':5,
+    'contract.bindingRevision':6,
   }));
   const cfg = await adapter.readState({ clipId: 'c1' });
   assert.strictEqual(cfg.parameters['transition.manualProgress'], 0.5);
@@ -96,3 +96,22 @@ import { PARAMETER_COUNT } from '../domain/presetSchema.ts';
   assert.strictEqual(contract?.schemaVersion, 1);
   pass('getContract passthrough returns contract');
 })();
+
+for(const direction of ['copy-a-b','copy-b-a','swap'] as const){
+  const clip={clipId:'selected'};
+  const host=fakeBridgeWithState({
+    'contract.parameterCount':PARAMETER_COUNT,'contract.bindingRevision':6,
+    'transform.opacity.a':20,'transform.opacity.b':80,'transition.manualProgress':30,
+  });
+  host.getSelection=async()=>[clip];
+  const writes:Record<string,unknown>={};
+  host.writeLogical=async(_,key,value)=>{writes[key]=value;};
+  const result=await new PremiereAdapter(host).runSelectionAction(direction,[clip,{clipId:'stale'}]);
+  assert.deepStrictEqual(result.applied,['selected']);
+  assert.deepStrictEqual(result.failed,['stale']);
+  assert.deepStrictEqual(writes,{
+    ...(direction!=='copy-a-b'?{'transform.opacity.a':.8}:{}),
+    ...(direction!=='copy-b-a'?{'transform.opacity.b':.2}:{}),
+  });
+  pass(direction+' preserves timing and ignores stale clips');
+}

@@ -1,0 +1,41 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-traverse-left",
+  "name": "Traverse Left",
+  "description": "Pan across a full clip with extra image coverage.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "camera",
+    "traverse",
+    "left"
+  ],
+  "category": "Camera",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.scaleX.a": 1.24,
+    "transform.scaleY.a": 1.24,
+    "transform.scaleX.b": 1.24,
+    "transform.scaleY.b": 1.24,
+    "transition.alignment": 2,
+    "transition.easing": 0,
+    "transform.position.a": {
+      "x": 0.61,
+      "y": 0.5
+    },
+    "transform.position.b": {
+      "x": 0.39,
+      "y": 0.5
+    }
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

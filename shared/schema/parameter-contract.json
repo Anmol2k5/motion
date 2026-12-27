@@ -2,7 +2,7 @@
   "product": "StateMotion",
   "description": "Phase 0.1 vertical slice parameter contract (transform-only). Source of truth for generated C++/TS bindings. Clean-room original.",
   "schemaVersion": 1,
-  "bindingRevision": 5,
+  "bindingRevision": 6,
   "diskIdRanges": {
     "metadata":        { "min": 1,   "max": 49,   "status": "active" },
     "progressCurve":   { "min": 50,  "max": 99,   "status": "active" },
@@ -70,7 +70,7 @@
       "diskId": 2,
       "wireName": "SM Param Count",
       "nativeType": "FLOAT_SLIDER",
-      "default": 70,
+      "default": 72,
       "range": { "min": 1, "max": 9999 },
       "uiRange": { "min": 1, "max": 9999 },
       "introducedInSchema": 1,
@@ -86,7 +86,7 @@
       "diskId": 3,
       "wireName": "SM Binding Rev",
       "nativeType": "FLOAT_SLIDER",
-      "default": 5,
+      "default": 6,
       "range": { "min": 1, "max": 9999 },
       "uiRange": { "min": 1, "max": 9999 },
       "introducedInSchema": 1,
@@ -1171,6 +1171,38 @@
       "stateOwnership": "transition",
       "canonical": "int",
       "oldProjectDefault": 8
+    },
+    {
+      "logicalId": "transition.anticipation",
+      "diskId": 67,
+      "wireName": "SM Anticipation",
+      "nativeType": "FLOAT_SLIDER",
+      "default": 0,
+      "range": { "min": 0.0, "max": 100.0 },
+      "uiRange": { "min": 0.0, "max": 100.0 },
+      "introducedInSchema": 1,
+      "timeVariance": "static",
+      "serialization": "diskId",
+      "fingerprint": false,
+      "stateOwnership": "transition",
+      "canonical": "normalized 0..1",
+      "oldProjectDefault": 0
+    },
+    {
+      "logicalId": "transition.overshoot",
+      "diskId": 68,
+      "wireName": "SM Overshoot",
+      "nativeType": "FLOAT_SLIDER",
+      "default": 0,
+      "range": { "min": 0.0, "max": 100.0 },
+      "uiRange": { "min": 0.0, "max": 100.0 },
+      "introducedInSchema": 1,
+      "timeVariance": "static",
+      "serialization": "diskId",
+      "fingerprint": false,
+      "stateOwnership": "transition",
+      "canonical": "normalized 0..1",
+      "oldProjectDefault": 0
     }
   ]
 }

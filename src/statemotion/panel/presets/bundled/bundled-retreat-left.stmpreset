@@ -1,0 +1,37 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-retreat-left",
+  "name": "Retreat Left",
+  "description": "Pull away from the edge to reveal the full image.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "camera",
+    "retreat",
+    "left"
+  ],
+  "category": "Camera",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.scaleX.a": 1.24,
+    "transform.scaleY.a": 1.24,
+    "transform.scaleX.b": 1,
+    "transform.scaleY.b": 1,
+    "transition.alignment": 2,
+    "transition.easing": 0,
+    "transform.position.a": {
+      "x": 0.6,
+      "y": 0.5
+    }
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

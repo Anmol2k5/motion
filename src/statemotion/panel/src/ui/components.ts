@@ -40,7 +40,7 @@ export function svgFromString(markup: string): SVGElement {
 
 export function accordion(title: string, content: HTMLElement[], isOpen = false): HTMLElement {
   const acc = el('div', { class: `sm-accordion ${isOpen ? 'open' : ''}` });
-  const icon = el('span', { class: 'sm-accordion-icon', text: '▶' });
+  const icon = el('span', { class: 'sm-accordion-icon', text: '▸' });
   const header = el('button', { type:'button', class: 'sm-accordion-header', 'aria-expanded':String(isOpen) }, [icon, el('span', { text: title })]);
   const body = el('div', { class: 'sm-accordion-content' }, content);
   

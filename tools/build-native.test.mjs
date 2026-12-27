@@ -34,7 +34,7 @@ try{
  const first=buildNative(options),second=buildNative(options);
  assert.notEqual(first.runDir,second.runDir,'each build must reject stale output by isolation');
  assert.equal(first.status,'built');assert.equal(first.hostValidation,'NOT_YET_TESTED');
- assert.equal(first.contract.parameterCount,70);assert.equal(first.contract.bindingRevision,5);
+ assert.equal(first.contract.parameterCount,72);assert.equal(first.contract.bindingRevision,6);
  assert.match(first.binary.sha256,/^[a-f0-9]{64}$/);assert.equal(first.source.commit,'a'.repeat(40));
  assert.equal(JSON.parse(readFileSync(path.join(first.runDir,'evidence.json'))).status,'built');
  for(const failure of ['fail','missing','wrong-machine']){

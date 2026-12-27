@@ -58,6 +58,19 @@ export class CurveEditor {
     this.updateVisuals();
   }
 
+  public setResponse(sample:((x:number)=>number)|null,editable=false):void {
+    for(const element of [this.line1,this.line2,this.handle1,this.handle2]){
+      element.setAttribute('visibility',sample&&!editable?'hidden':'visible');
+    }
+    if(!sample){this.updateVisuals();return;}
+    const points=Array.from({length:161},(_,i)=>sample(i/160));
+    const low=Math.min(0,...points),high=Math.max(1,...points);
+    this.path.setAttribute('d',points.map((y,i)=>{
+      const {px,py}=this.logicalToPixels(i/160,(y-low)/(high-low));
+      return (i?'L':'M')+px+' '+py;
+    }).join(' '));
+  }
+
   private logicalToPixels(x: number, y: number): { px: number, py: number } {
     return {
       px: this.padding + (x * this.size),

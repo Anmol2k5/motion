@@ -7,7 +7,7 @@ import { toNative, toCanonical } from './valueConversion.ts';
 import { BINDINGS, getBinding } from '../../../../../shared/generated/parameterBindings.ts';
 
 const MATCH_NAME = 'AE.io.github.anmol2k5.statemotion.effect';
-type Runtime = Pick<premierepro, 'Project' | 'VideoFilterFactory' | 'PointF' | 'Color'>;
+type Runtime = Pick<premierepro, 'Project' | 'VideoFilterFactory' | 'PointF' | 'Color'> & Partial<Pick<premierepro,'Constants'|'TrackItemSelection'>>;
 
 function loadRuntime(): Runtime {
   const runtime = (globalThis as any).require?.('premierepro');
@@ -40,6 +40,34 @@ export class UxpHostBridge implements HostBridge {
       } catch { /* audio or unsupported item */ }
     }
     return clips;
+  }
+
+  async sequenceClips():Promise<ClipRef[]> {
+    const sequence=await (await this.ppro.Project.getActiveProject())?.getActiveSequence();
+    if(!sequence||!this.ppro.Constants)throw Error('Sequence access unavailable');
+    const clips:ClipRef[]=[];
+    const count=await sequence.getVideoTrackCount();
+    for(let i=0;i<count;i++){
+      const track=await sequence.getVideoTrack(i);
+      for(const item of await track.getTrackItems(this.ppro.Constants.TrackItemType.CLIP,false)){
+        clips.push({clipId:this.remember(item)});
+      }
+    }
+    return clips;
+  }
+
+  async selectClips(clips:ClipRef[]){
+    const sequence=await (await this.ppro.Project.getActiveProject())?.getActiveSequence();
+    const factory=this.ppro.TrackItemSelection;
+    if(!sequence||!factory||!clips.length)throw Error('Cannot select matches');
+    const active=new Set((await this.sequenceClips()).map(c=>c.clipId));
+    if(clips.some(c=>!active.has(c.clipId)))throw Error('Sequence changed');
+    let selected=false;
+    factory.createEmptySelection(selection=>{
+      for(const clip of clips)if(!selection.addItem(this.resolveClip(clip)))return;
+      selected=sequence.setSelection(selection);
+    });
+    if(!selected)throw Error('Selection failed');
   }
 
   async hasStateMotionEffect(clip: ClipRef): Promise<boolean> {

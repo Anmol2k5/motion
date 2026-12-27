@@ -239,6 +239,20 @@ int main() {
     }
 
     {
+        EasingCurve shaped;
+        shaped.anticipation=.15;shaped.overshoot=.25;
+        for(int m=0;m<=6;m++){
+            const auto mode=static_cast<EasingMode>(m);
+            auto at=[&](double x){return statemotion::evaluateEasing(mode,shaped,x);};
+            check(at(0)==0 && at(1)==1,"shaped exact endpoints");
+            check(std::abs(at(1./6)+.15)<tol && std::abs(at(5./6)-1.25)<tol,"shaped amplitudes");
+        }
+        EasingCurve hang;
+        hang.bounceCount=1;
+        hang.bounceHeightDecay=hang.bounceTimeDecay=0.5;
+        hang.bounceHangTime=0.5;
+        check(std::abs(statemotion::evaluateEasing(EasingMode::BOUNCE,hang,0.625)-0.53125)<tol,"hang flattens apex");
+        check(statemotion::evaluateEasing(EasingMode::BOUNCE,hang,0.75)==0.5,"hang preserves height");
         EasingCurve bad;
         bad.springInitialVelocity = NAN;
         check(statemotion::evaluateEasing(EasingMode::SPRING,bad,0.4)==0.4,"invalid spring falls back to linear");

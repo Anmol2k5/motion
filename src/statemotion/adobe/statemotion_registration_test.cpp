@@ -38,9 +38,9 @@ int main() {
 
     const int n = static_cast<int>(sizeof(kBindings) / sizeof(kBindings[0]));
 
-    // Exactly 70 active custom contract entries.
-    check(n == 70, "exactly 70 active custom contract entries");
-    check(n == kParameterCount, "generated kParameterCount equals 70");
+    // Exactly 72 active custom contract entries.
+    check(n == 72, "exactly 72 active custom contract entries");
+    check(n == kParameterCount, "generated kParameterCount equals 72");
 
     // No active disk ID is 0; all unique.
     bool seen[10000] = {false};
@@ -76,10 +76,10 @@ int main() {
         }
     }
 
-    // Parameter-count metadata is 70; schema/binding revision match generated.
-    check(kParameterCount == 70, "parameter count metadata is 70");
+    // Parameter-count metadata is 72; schema/binding revision match generated.
+    check(kParameterCount == 72, "parameter count metadata is 72");
     check(kSchemaVersion == 1, "schema version matches generated contract (1)");
-    check(kBindingRevision == 5, "binding revision matches generated contract (5)");
+    check(kBindingRevision == 6, "binding revision matches generated contract (6)");
 
     // Metadata entries are hidden.
     for (int i = 0; i < 3; ++i) {

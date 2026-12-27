@@ -1,0 +1,35 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-skip-bottom",
+  "name": "Skip Bottom",
+  "description": "Land with two diminishing bounces.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "graphics",
+    "skip",
+    "bottom"
+  ],
+  "category": "Graphics",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.position.a": {
+      "x": 0.5,
+      "y": 1.12
+    },
+    "transform.opacity.a": 0,
+    "transition.durationSeconds": 0.85,
+    "transition.easing": 6,
+    "transition.bounce.count": 2
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

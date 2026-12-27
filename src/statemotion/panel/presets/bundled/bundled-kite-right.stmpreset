@@ -1,0 +1,36 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-kite-right",
+  "name": "Kite Right",
+  "description": "Swing into place from the edge.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "graphics",
+    "kite",
+    "right"
+  ],
+  "category": "Graphics",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.position.a": {
+      "x": 1.12,
+      "y": 0.5
+    },
+    "transform.opacity.a": 0,
+    "transition.durationSeconds": 0.85,
+    "transform.rotation.a": 0.46,
+    "transition.easing": 5,
+    "transition.spring.damping": 0.48
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

@@ -26,12 +26,12 @@ struct ParameterBinding {
   const char* enumRef;    // POPUP enum name (else "")
 };
 
-inline constexpr char kContractDigest[] = "156082aadbd4f0a4da0b94caf1100d94c2d43b1097b5c4ac9c813ded32f586be";
+inline constexpr char kContractDigest[] = "bf1bc008e54284df1258f6317a62d9efd149484209bbcc7fff5ce811975439a0";
 
-inline constexpr ParameterBinding kBindings[70] = {
+inline constexpr ParameterBinding kBindings[72] = {
   {"contract.schemaVersion", 1, "SM Schema Version", "FLOAT_SLIDER", "metadata", "static", 1, 1, 9999, 1, 9999, 1, 2, 0, ""},
-  {"contract.parameterCount", 2, "SM Param Count", "FLOAT_SLIDER", "metadata", "static", 70, 1, 9999, 1, 9999, 20, 2, 0, ""},
-  {"contract.bindingRevision", 3, "SM Binding Rev", "FLOAT_SLIDER", "metadata", "static", 5, 1, 9999, 1, 9999, 1, 2, 0, ""},
+  {"contract.parameterCount", 2, "SM Param Count", "FLOAT_SLIDER", "metadata", "static", 72, 1, 9999, 1, 9999, 20, 2, 0, ""},
+  {"contract.bindingRevision", 3, "SM Binding Rev", "FLOAT_SLIDER", "metadata", "static", 6, 1, 9999, 1, 9999, 1, 2, 0, ""},
   {"transition.mode", 50, "SM Mode", "POPUP", "transition", "static", 0, 0, 0, 0, 0, 0, 2, 7, "ProgressMode"},
   {"transition.alignment", 51, "SM Alignment", "POPUP", "transition", "static", 0, 0, 0, 0, 0, 0, 2, 3, "AlignmentMode"},
   {"transition.durationSeconds", 52, "SM Duration", "FLOAT_SLIDER", "transition", "static", 1, 0, 3600, 0, 10, 1, 3, 0, ""},
@@ -98,7 +98,9 @@ inline constexpr ParameterBinding kBindings[70] = {
   {"glow.radius.b", 216, "SM Glow Radius B", "FLOAT_SLIDER", "B", "interpolatable", 50, 0, 1000, 0, 200, 50, 2, 0, ""},
   {"motionBlur.enabled", 300, "SM MBlur Enabled", "CHECKBOX", "transition", "static", 0, 0, 0, 0, 0, 0, 2, 0, ""},
   {"motionBlur.shutterAngle", 301, "SM MBlur Angle", "FLOAT_SLIDER", "transition", "static", 180, 0, 720, 0, 360, 180, 2, 0, ""},
-  {"motionBlur.samples", 302, "SM MBlur Samples", "FLOAT_SLIDER", "transition", "static", 8, 2, 64, 2, 32, 8, 2, 0, ""}
+  {"motionBlur.samples", 302, "SM MBlur Samples", "FLOAT_SLIDER", "transition", "static", 8, 2, 64, 2, 32, 8, 2, 0, ""},
+  {"transition.anticipation", 67, "SM Anticipation", "FLOAT_SLIDER", "transition", "static", 0, 0, 100, 0, 100, 0, 2, 0, ""},
+  {"transition.overshoot", 68, "SM Overshoot", "FLOAT_SLIDER", "transition", "static", 0, 0, 100, 0, 100, 0, 2, 0, ""}
 };
 
 } // namespace contract

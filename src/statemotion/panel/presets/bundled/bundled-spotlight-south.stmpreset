@@ -1,0 +1,35 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-spotlight-south",
+  "name": "Spotlight South",
+  "description": "Magnify a screen detail and return to the starting view.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "screen",
+    "spotlight",
+    "south"
+  ],
+  "category": "Screen",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.scaleX.b": 1.8,
+    "transform.scaleY.b": 1.8,
+    "transform.position.b": {
+      "x": 0.5,
+      "y": 0.04999999999999999
+    },
+    "transition.mode": 2,
+    "transition.durationSeconds": 2.4
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

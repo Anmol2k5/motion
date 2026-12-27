@@ -1,3 +1,9 @@
+import {livePreview} from './livePreview.ts';
+import {createProgressSample} from '../preview/previewCard.ts';
+import {statePreview} from './statePreview.ts';
+import {groups,routes,transfer,sameSettings} from '../domain/transfer.ts';
+import type {ClipRef} from '../host/premiereAdapter.ts';
+import type {ParameterValues} from '../domain/presetSchema.ts';
 // Inspector edits canonical values; native units and transactions stay in the host seam.
 import { el, clear, showState, accordion } from './components.ts';
 import { OperationStatus } from './operationStatus.ts';
@@ -18,22 +24,66 @@ export class InspectorView {
   private lastPreset:StateMotionPreset|null=null;
   private repository:PresetRepository|null=null;
   private generation=0;
+  private stopPreview?:()=>void;
+  dispose(){this.stopPreview?.();this.stopPreview=undefined;}
+  private clipboard?:ParameterValues;
+  private include=new Set<string>(groups);
   private notice='';
   constructor(private adapter:PremiereAdapter,private options:InspectorOptions={}){}
   setLastPreset(p:StateMotionPreset|null){this.lastPreset=p;}
   setRepository(repo:PresetRepository){this.repository=repo;}
   async render(container:HTMLElement):Promise<void>{
+    this.dispose();
     const generation=++this.generation;clear(container);
     let detection,config:CanonicalStateMotionConfig;
     try{
       detection=await this.adapter.detectSelection();
       if(generation!==this.generation)return;
-      if(!detection.supported.length){showState(container,'','No compatible clip',detection.unsupported.length?'Apply a preset to a supported clip, or update an incompatible effect.':'Select a video clip in the timeline.');return;}
+      if(!detection.supported.length){
+        showState(container,'','No compatible effect',detection.unsupported.length?'Add StateMotion to clips without an effect. Older effects are left unchanged.':'Select a video clip in the timeline.');
+        const monitor=livePreview(el('div'),()=>{});
+        this.stopPreview=monitor.stop;
+        container.append(monitor.panel);
+        const retry=el('button',{text:'Refresh',class:'sm-btn secondary'});
+        retry.addEventListener('click',()=>this.render(container));container.append(retry);
+        if(detection.unsupported.length){
+          const targets=detection.unsupported;
+          const add=el('button',{text:'Add StateMotion',class:'sm-btn','data-action':'add'});
+          const status=new OperationStatus(container);
+          add.addEventListener('click',()=>status.run(async()=>{
+            const result=await this.adapter.addMissing(targets);
+            this.options.onOperation?.(result);
+            if(result.applied.length){
+              this.notice=result.applied.length+' added, '+result.failed.length+' failed, '+result.skipped.length+' skipped.';
+              await this.render(container);
+            }else status.element.textContent='No effect added. Check clip selection and native plug-in installation.';
+          }));
+          container.append(add,status.element);
+        }
+        return;
+      }
       config=await this.adapter.readState(detection.supported[0]);
     }catch{if(generation===this.generation)showState(container,'','Could not read selection','Editing is unavailable. Refresh the Inspector to retry.');return;}
     if(generation!==this.generation)return;
+    container.classList.add('sm-editor');
     const clip=detection.supported[0],snapshot={...config.parameters};
-    container.append(el('p',{class:'muted',text:'Editing the first compatible selected clip. Apply, swap and remove act on the selected compatible clips.'}));
+    const refresh=el('button',{text:'Refresh','data-action':'refresh'});
+    refresh.addEventListener('click',()=>this.render(container));
+    container.append(el('div',{class:'sm-edit-head'},[el('strong',{text:'Manage · '+detection.supported.length+' selected'}),refresh]));
+    const tools=el('div',{class:'sm-tools'});
+    const preview=statePreview(snapshot,async(key,point)=>{
+      await write({[key]:point},()=>preview.refresh());
+      const confirmed=snapshot[key];
+      if(typeof confirmed==='object')for(const axis of ['x','y'] as const){
+        const field=pointInputs.get(key+'.'+axis);
+        if(field)field.value=displayNumber(confirmed[axis]*100);
+      }
+    });
+    const monitor=livePreview(preview.panel,preview.pause);
+    this.stopPreview=()=>{monitor.stop();preview.pause();};
+    const pointInputs=new Map<string,HTMLInputElement>();
+    container.append(el('div',{class:'sm-workbench'},[monitor.panel,tools]));
+    container.append(el('small',{class:'sm-hint',text:'Choose A or B and drag the sample. Edits affect the first clip. Paste and clip actions affect the selection.'}));
     const status=new OperationStatus(container);status.element.textContent=this.notice;container.append(status.element);
     const reportResult=(report:ApplyReport)=>{
       this.notice=`${report.applied.length} updated, ${report.failed.length} failed, ${report.skipped.length} skipped.`;status.element.textContent=this.notice;
@@ -46,7 +96,12 @@ export class InspectorView {
     };
     const apply=action('Apply last preset','apply',async()=>{if(this.lastPreset){reportResult(await this.adapter.applyPresetToSelection(this.lastPreset,detection.supported.map(c=>c.clipId)));await this.render(container);}});
     apply.disabled=!this.lastPreset;
-    action('Swap A/B','swap',async()=>{reportResult(await this.adapter.runSelectionAction('swap',detection.supported));await this.render(container);});
+    for(const [label,id] of [['Copy A → B','copy-a-b'],['Swap A/B','swap'],['Copy B → A','copy-b-a']] as const){
+      action(label,id,async()=>{
+        reportResult(await this.adapter.runSelectionAction(id,detection.supported));
+        await this.render(container);
+      });
+    }
     action('Remove effect','remove',async()=>{if(await this.options.confirmRemoval?.()){reportResult(await this.adapter.runSelectionAction('remove',detection.supported));await this.render(container);}});
     const capture=action('Capture preset','capture',async()=>{
       const name=await this.options.promptName?.('My StateMotion preset');if(!name?.trim()||!this.repository)return;
@@ -55,9 +110,64 @@ export class InspectorView {
       await this.repository.create({...buildUserPresetFromConfig(state,contract),name:name.trim()});
       status.element.textContent='Preset saved to your library.';
     });capture.disabled=!this.repository||!this.options.promptName;
-    container.append(actions);
+    const copyPanel=el('div',{class:'sm-compact'});
+    const createButton=(parent:HTMLElement,text:string,id:string,run:()=>Promise<void>)=>{
+      const button=el('button',{text,'data-action':id});
+      button.addEventListener('click',()=>status.run(run));parent.append(button);return button;
+    };
+    const held=el('small',{text:this.clipboard?'Settings held':'Clipboard empty'});
+    createButton(copyPanel,'Copy','copy',async()=>{
+      const current=await this.adapter.readState(clip);
+      this.clipboard={...current.parameters};held.textContent='Settings held';
+      status.element.textContent='Copied first clip settings.';
+    });
+    copyPanel.append(held);
+    const checks=el('div',{class:'sm-compact'});
+    for(const key of groups){
+      const check=el('input',{type:'checkbox','aria-label':'Include '+key});
+      check.checked=this.include.has(key);
+      check.addEventListener('change',()=>{if(check.checked)this.include.add(key);else this.include.delete(key);});
+      checks.append(el('label',{},[check,el('span',{text:key==='motionBlur'?'Blur':key})]));
+    }
+    const paste=el('div',{class:'sm-compact'},[el('small',{text:'Paste'})]);
+    for(const route of routes)createButton(paste,route,'paste-'+route,async()=>{
+      if(!this.clipboard){status.element.textContent='Copy settings first.';return;}
+      const values=transfer(this.clipboard,route,this.include);
+      if(!Object.keys(values).length){status.element.textContent='Include a group for this paste.';return;}
+      reportResult(await this.adapter.paste(detection.supported,values));
+      await this.render(container);
+    });
+    tools.append(accordion('Copy / Paste',[copyPanel,checks,paste],true));
+    const batch=el('div',{class:'sm-compact'});
+    let matches:ClipRef[]=[],baseline:ParameterValues={};
+    const count=el('small',{text:'Find matches before editing the first clip.'});
+    createButton(batch,'Find matching','find',async()=>{
+      matches=[];baseline={...snapshot};
+      matches=await this.adapter.findMatches(clip,baseline);
+      count.textContent=matches.length+' other matching clips';
+      status.element.textContent=count.textContent;
+    });
+    createButton(batch,'Select in timeline','select-matches',async()=>{
+      if(!matches.length){status.element.textContent='Find matches first.';return;}
+      await this.adapter.selectMatches(clip,matches,baseline);
+      status.element.textContent='Source and matches selected.';
+    });
+    createButton(batch,'Update matching','update-matches',async()=>{
+      if(!matches.length){status.element.textContent='Find matches first.';return;}
+      if(sameSettings(baseline,snapshot)){status.element.textContent='Edit the source first.';return;}
+      const current=await this.adapter.readState(clip);
+      if(!sameSettings(current.parameters,snapshot))throw Error('Refresh required');
+      await this.adapter.selectMatches(clip,matches,baseline);
+      const result=await this.adapter.paste(matches,snapshot,baseline);
+      reportResult(result);
+      matches=matches.filter(c=>result.failed.includes(c.clipId));
+      count.textContent=matches.length+' remaining';
+    });
+    tools.append(accordion('Batch update',[batch,count]),accordion('Clip actions',[actions]));
+    let syncCurve=()=>{};
+
     const write=async(values:Record<string,ParameterValue>,restore:()=>void)=>status.run(async()=>{
-      try{await this.adapter.writeParameters(clip,values);Object.assign(snapshot,values);this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});}
+      try{await this.adapter.writeParameters(clip,values);Object.assign(snapshot,values);preview.refresh();monitor.refresh();syncCurve();this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});}
       catch(error){restore();this.options.onOperation?.({applied:[],failed:[clip.clipId],skipped:[],reasons:{[clip.clipId]:'Parameter write failed'}});throw error;}
     });
     const row=(binding:ParameterBinding):HTMLElement=>{
@@ -69,6 +179,7 @@ export class InspectorView {
         const point=()=>typeof value()==='string'?{x:.5,y:.5}:value() as {x:number;y:number};
         for(const axis of ['x','y'] as const){
           const input=el('input',{...common,'data-axis':axis,type:'number',step:'any',class:'sm-input',value:displayNumber(point()[axis]*100),'aria-label':label+' '+axis+' (%)'});
+          pointInputs.set(id+'.'+axis,input);
           input.addEventListener('change',()=>{const number=Number(input.value);if(!input.value.trim()||!Number.isFinite(number)){input.value=displayNumber(point()[axis]*100);return;}
             return write({[id]:{...point(),[axis]:number/100}},()=>{input.value=displayNumber(point()[axis]*100);});});wrap.append(input);
         }
@@ -87,28 +198,71 @@ export class InspectorView {
         const input=el('input',{...common,type:'color',value:String(value())});
         input.addEventListener('change',()=>write({[id]:input.value},()=>{input.value=String(value());}));wrap.append(input);return wrap;
       }
-      const percent=/^(transform\.(scale|opacity)|crop\.|shadow\.opacity|glow\.amount|transition\.manualProgress)/.test(id);
+      const percent=/^(transform\.(scale|opacity)|crop\.|shadow\.opacity|glow\.amount|transition\.(manualProgress|anticipation|overshoot))/.test(id);
       const factor=binding.nativeType==='ANGLE'?180/Math.PI:percent?100:1;
       const input=el('input',{...common,type:'number',step:id==='motionBlur.samples'?'1':'any',class:'sm-input',value:displayNumber(Number(value())*factor)});
       if(binding.nativeType==='FLOAT_SLIDER'){input.min=String(binding.validMin);input.max=String(binding.validMax);}
-      input.addEventListener('change',()=>{
+      const shape=id==='transition.anticipation'||id==='transition.overshoot';
+      const slider=shape?el('input',{class:'sm-shape',type:'range',min:'0',max:'100',step:'0.1',value:input.value,'aria-label':label+' percent'}):null;
+      const restore=()=>{
+        input.value=displayNumber(Number(value())*factor);
+        if(slider)slider.value=input.value;
+      };
+      const commit=()=>{
         const number=Number(input.value);
-        if(!input.value.trim()||!Number.isFinite(number)){input.value=displayNumber(Number(value())*factor);return;}
-        return write({[id]:number/factor},()=>{input.value=displayNumber(Number(value())*factor);});
-      });
+        if(!input.value.trim()||!Number.isFinite(number)){restore();return;}
+        if(slider)slider.value=input.value;
+        return write({[id]:number/factor},restore);
+      };
+      if(slider){
+        slider.addEventListener('input',()=>{input.value=slider.value;});
+        slider.addEventListener('change',()=>{input.value=slider.value;return commit();});
+        wrap.append(slider);
+      }
+      input.addEventListener('change',commit);
       wrap.append(input,el('span',{class:'sm-input-unit',text:binding.nativeType==='ANGLE'?'°':percent?'%':id.endsWith('Seconds')?'s':''}));return wrap;
     };
-    for(const [prefix,title] of [['transform.','Transform A/B'],['transition.','Transition'],['crop.','Crop & Mask'],['stroke.','Stroke'],['glow.','Glow'],['shadow.','Drop Shadow'],['motionBlur.','Motion Blur']]){
-      const controls=BINDINGS.filter(b=>b.logicalId.startsWith(prefix)).map(row);
+    for(const [prefix,title] of [['transition.','Transition'],['motionBlur.','Motion Blur'],['transform.','Transform'],['crop.','Crop & Mask'],['stroke.','Stroke'],['glow.','Glow'],['shadow.','Drop Shadow']]){
+      const bindings=BINDINGS.filter(b=>b.logicalId.startsWith(prefix));
+      const controls=bindings.filter(b=>!/[.][ab]$/.test(b.logicalId)).map(row);
       if(prefix==='transition.'){
+        const ids=['transition.curveX1','transition.curveY1','transition.curveX2','transition.curveY2'];
         const editor=new CurveEditor(curve=>{
-          const ids=['transition.curveX1','transition.curveY1','transition.curveX2','transition.curveY2'];
-          void write(Object.fromEntries(ids.map((id,index)=>[id,curve[index]])),()=>editor.setCurve(ids.map(id=>Number(snapshot[id]??canonicalDefault(id)))));
+          void write({...Object.fromEntries(ids.map((id,index)=>[id,curve[index]])),'transition.easing':4},syncCurve);
         });
-        editor.setCurve(['transition.curveX1','transition.curveY1','transition.curveX2','transition.curveY2'].map(id=>Number(snapshot[id]??canonicalDefault(id))));controls.push(editor.getElement());
+        syncCurve=()=>{
+          const curve=ids.map(id=>Number(snapshot[id]??canonicalDefault(id)));
+          editor.setCurve(curve);
+          const ease=Number(snapshot['transition.easing']??canonicalDefault('transition.easing'));
+          const normalized={...snapshot,'transition.mode':0,'transition.alignment':2};
+          const shaped=snapshot['transition.anticipation']||snapshot['transition.overshoot'];
+          editor.setResponse(ease===4&&!shaped?null:createProgressSample({parameters:normalized}),ease===4);
+          bindings.forEach((binding,i)=>{
+            const id=binding.logicalId;
+            const visible=id.startsWith('transition.curve')?ease===4:
+              id.startsWith('transition.spring.')?ease===5:
+              id.startsWith('transition.bounce.')?ease===6:
+              id==='transition.manualProgress'?snapshot['transition.mode']===6:true;
+            timing.children[i].setAttribute('style',visible?'':'display:none');
+          });
+          for(const id of [...ids,'transition.easing']){
+            const field=container.querySelector<HTMLInputElement>('[data-param="'+id+'"]');
+            if(field)field.value=displayNumber(Number(snapshot[id]??canonicalDefault(id)));
+          }
+        };
+        const timing=el('div',{class:'sm-timing'},controls);
+        controls.splice(0,controls.length,el('div',{class:'sm-easing-grid'},[timing,editor.getElement()]));
+      }
+      if(bindings.some(b=>b.logicalId.endsWith('.a'))){
+        const pair=el('div',{class:'sm-pair'});
+        for(const state of ['a','b']){
+          pair.append(el('div',{},[el('strong',{text:'State '+state.toUpperCase()}),...bindings.filter(b=>b.logicalId.endsWith('.'+state)).map(row)]));
+        }
+        controls.push(pair);
       }
       container.append(accordion(title,controls,prefix==='transform.'||prefix==='transition.'));
     }
+    syncCurve();
     if(detection.unsupported.length)container.append(el('p',{class:'sm-warn',text:`${detection.unsupported.length} selected clip(s) are unavailable or incompatible.`}));
   }
 }

@@ -1,0 +1,38 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-rush-to-left",
+  "name": "Rush to Left",
+  "description": "Full frame slide with shutter sampling.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "slides",
+    "rush",
+    "to",
+    "left"
+  ],
+  "category": "Slides",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transition.alignment": 1,
+    "transition.easing": 1,
+    "transition.durationSeconds": 0.48,
+    "transform.position.b": {
+      "x": -0.51,
+      "y": 0.5
+    },
+    "motionBlur.enabled": true,
+    "motionBlur.samples": 8,
+    "motionBlur.shutterAngle": 180
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

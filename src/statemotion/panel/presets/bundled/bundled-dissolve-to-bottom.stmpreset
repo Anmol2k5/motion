@@ -1,0 +1,36 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-dissolve-to-bottom",
+  "name": "Dissolve to Bottom",
+  "description": "Short directional move with opacity falloff.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "fades",
+    "dissolve",
+    "to",
+    "bottom"
+  ],
+  "category": "Fades",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transition.alignment": 1,
+    "transition.easing": 1,
+    "transition.durationSeconds": 0.48,
+    "transform.position.b": {
+      "x": 0.5,
+      "y": 0.63
+    },
+    "transform.opacity.b": 0
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

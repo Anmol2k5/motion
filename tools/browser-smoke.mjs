@@ -16,17 +16,63 @@ const data=new Folder();class PointF{constructor(x,y){this.x=x;this.y=y}}class C
 const components=[];let commits=0;
 function makeEffect(){const values=bindings.map(b=>b.nativeType==='POPUP'?b.defaultVal+1:b.nativeType==='POINT'?new PointF(50,50):b.nativeType==='ANGLE'?b.defaultVal*180/Math.PI:b.nativeType==='COLOR'?new Color(1,1,1):b.defaultVal);return {values,getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>bindings.length,getParam(index){return {displayName:bindings[index].wireName,getStartValue:async()=>({value:{value:values[index]}}),createKeyframe:value=>({value:{value}}),createSetValueAction:key=>({run:()=>values[index]=key.value.value})}}}}
 const chain={getComponentCount:()=>components.length,getComponentAtIndex:i=>components[i],createAppendComponentAction:effect=>({run:()=>components.push(effect)}),createRemoveComponentAction:effect=>({run:()=>components.splice(components.indexOf(effect),1)})};
-const item={getComponentChain:async()=>chain};const project={getActiveSequence:async()=>({getSelection:async()=>({getTrackItems:async()=>[item]})}),executeTransaction(callback){const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
-window.require=name=>name==='premierepro'?{Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>makeEffect()},PointF,Color}:name==='uxp'?{storage:{localFileSystem:{getDataFolder:async()=>data,getFileForOpening:async()=>null,getFileForSaving:async()=>null}}}:null;
+const tempFrames=new Folder();tempFrames.nativePath='test:/temp';
+let position=0,frameCount=0;
+const Exporter={async exportSequenceFrame(sequence,time,path,directory,w,h){
+ const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+ const ctx=canvas.getContext('2d');ctx.fillStyle=time.ticks==='0'?'red':'blue';ctx.fillRect(0,0,w,h);
+ const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'));
+ const file=await tempFrames.createFile(path.slice(directory.length));
+ await file.write(await blob.arrayBuffer());frameCount++;return true;
+}};
+const item={getComponentChain:async()=>chain};const project={getActiveSequence:async()=>({guid:'test',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:String(position)}),getSelection:async()=>({getTrackItems:async()=>[item]})}),executeTransaction(callback){const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
+window.require=name=>name==='premierepro'?{Exporter,Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>makeEffect()},PointF,Color}:name==='uxp'?{storage:{formats:{binary:1},localFileSystem:{getTemporaryFolder:async()=>tempFrames,getDataFolder:async()=>data,getFileForOpening:async()=>null,getFileForSaving:async()=>null}}}:null;
 delete window.DOMParser;delete window.structuredClone;
 window.addEventListener('error',event=>{document.getElementById('smoke-result').textContent='FAIL '+event.message});
 </script><script src="${pathToFileURL(path.join(root,'src/statemotion/panel/dist/main.js'))}"></script><script>
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 (async()=>{try{
-await wait(150);const card=document.querySelector('.sm-card');if(!card)throw Error('Library did not render');card.click();await wait(80);if(components.length!==1)throw Error('Apply did not add effect');
+for(let i=0;i<100&&!document.querySelector('.sm-card');i++)await wait(30);
+if(document.querySelectorAll('.sm-card').length!==105)throw Error('Expected 105 presets');
+document.querySelector('[aria-label="Toggle grid/list"]').click();
+for(let i=0;i<100&&!document.querySelector('.sm-list');i++)await wait(30);
+const card=document.querySelector('.sm-list .sm-card');if(!card)throw Error('Library did not render');const scrub=card.querySelector('.sm-transport input');
+card.querySelector('.sm-preview').click();await wait(50);
+scrub.value='50';scrub.dispatchEvent(new Event('input',{bubbles:true}));
+if(card.querySelector('.sm-playhead').getAttribute('width')!=='60'||commits!==0)throw Error('Preview changed host or failed to seek');
+card.querySelector('.sm-transport button').click();
+if(scrub.value!=='0'||components.length)throw Error('A endpoint applied a preset');
+card.querySelector('.sm-preview').click();
+card.click();await wait(80);if(components.length!==1)throw Error('Apply did not add effect');
 document.querySelector('[data-tab="inspector"]').click();await wait(80);const scale=document.querySelector('[data-param="transform.scaleX.a"]');if(!scale)throw Error('Inspector missing');scale.value='125.5';scale.dispatchEvent(new Event('change'));await wait(80);
 if(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.a')]!==125.49999999999999&&Math.abs(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.a')]-125.5)>1e-8)throw Error('Canonical edit did not reach host seam');
-if(!document.querySelector('svg'))throw Error('Curve SVG absent');
+if(!document.querySelector('.sm-curve-path'))throw Error('Curve SVG absent');
+const live=document.querySelector('[data-action="live"]'),image=document.querySelector('.sm-live-image');
+live.click();
+async function waitForFrame(previous){
+ for(let i=0;i<100;i++){
+  if(image.src&&image.src!==previous&&image.complete&&image.naturalWidth===640)return image.src;
+  await wait(20);
+ }
+ throw Error('Live frame unavailable');
+}
+const firstFrame=await waitForFrame('');
+position=1;
+await waitForFrame(firstFrame);
+if(tempFrames.entries.size)throw Error('Uncollected temporary frames');
+const overshoot=document.querySelector('[aria-label="Overshoot percent"]');
+overshoot.value='25';overshoot.dispatchEvent(new Event('change'));await wait(100);
+if(components[0].values[bindings.findIndex(b=>b.logicalId==='transition.overshoot')]!==25||frameCount<3)throw Error('Live preview did not refresh after overshoot');
+live.click();
+const stage=document.querySelector('.sm-stage');
+const initialTransform=stage.querySelector('.sm-subject').getAttribute('transform');
+const transport=document.querySelectorAll('.sm-playback button');
+transport[3].click();
+if(stage.querySelector('.sm-subject').getAttribute('transform')===initialTransform)throw Error('Preview did not change states');
+document.querySelector('[data-action="copy"]').click();await wait(80);
+if(!document.body.textContent.includes('Settings held'))throw Error('Could not copy state');
+document.querySelector('[data-action="paste-A → B"]').click();await wait(100);
+if(Math.abs(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.b')]-125.5)>1e-8)throw Error('State paste failed');
 document.querySelector('[data-tab="manage"]').click();await wait(80);if(!document.querySelector('[data-action="import"]'))throw Error('Manage did not render');
 document.querySelector('[data-tab="inspector"]').click();await wait(80);
 const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: preset apply, inspector, canonical write, tab routing, SVG';result.dataset.status='passed';
@@ -61,4 +107,9 @@ try{
  if(report?.status!=='passed')throw Error('Browser smoke failed: '+report?.text);
  const screenshot=await command('Page.captureScreenshot',{format:'png'},sessionId);writeFileSync(path.join(output,'inspector.png'),Buffer.from(screenshot.data,'base64'));
  console.log('PASS actual Chromium DOM with fake Adobe host; screenshot: '+path.join(output,'inspector.png'));
+ await command('Emulation.setDeviceMetricsOverride',{width:660,height:760,deviceScaleFactor:1,mobile:false},sessionId);
+ await command('Runtime.evaluate',{expression:`document.querySelector('[data-tab="library"]').click()`},sessionId);
+ await command('Runtime.evaluate',{expression:`new Promise(resolve=>{let tries=0;const poll=()=>{if(document.querySelector('.sm-list'))document.querySelector('[aria-label="Toggle grid/list"]').click();if(document.querySelector('.sm-grid')||tries++>100)resolve();else setTimeout(poll,20)};poll()})`,awaitPromise:true},sessionId);
+ const library=await command('Page.captureScreenshot',{format:'png'},sessionId);
+ writeFileSync(path.join(output,'presets.png'),Buffer.from(library.data,'base64'));
 }finally{server.close();writeFileSync(path.join(output,'browser.log'),stderr);socket?.close();browser.kill('SIGTERM');await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGKILL');resolve();},2000).unref();}});rmSync(temp,{recursive:true,force:true});}

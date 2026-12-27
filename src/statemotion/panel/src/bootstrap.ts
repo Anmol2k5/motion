@@ -31,6 +31,7 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction}:Pane
  };
  const inspector=new InspectorView(adapter,{promptName:initial=>interaction.prompt('Preset name',initial),confirmRemoval:()=>interaction.confirm('Remove StateMotion from selected clips?'),onOperation:report=>record(report,'Inspector')});inspector.setRepository(repo);
  const libraryView=new LibraryView(repo,getLibrary,{
+  onCapture:capture,
   getSelectionCount:async()=>{const selection=await adapter.detectSelection();return selection.supported.length+selection.unsupported.length;},
   onApply:async preset=>{
    const report=await adapter.applyPresetToSelection(preset);record(report,'Apply preset');
@@ -47,12 +48,13 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction}:Pane
  const diagnostics=new DiagnosticsView(()=>({...diagnostic}));
  const tabBar=el('div',{class:'sm-tabs',role:'tablist','aria-label':'StateMotion views'}),views=el('div',{class:'sm-view'});app.append(tabBar,views);
  const router=new ViewRouter(views,()=>{diagnostic.lastErrorCode='ViewLoadFailed';});
- const tabs=[{id:'library',label:'Library',render:(target:HTMLElement)=>libraryView.render(target)},
-  {id:'inspector',label:'Inspector',render:(target:HTMLElement)=>inspector.render(target)},
-  {id:'manage',label:'Manage',render:(target:HTMLElement)=>manage.render(target)},
+ const tabs=[{id:'library',label:'Presets',render:(target:HTMLElement)=>libraryView.render(target)},
+  {id:'inspector',label:'Manage',render:(target:HTMLElement)=>inspector.render(target)},
+  {id:'manage',label:'Organize',render:(target:HTMLElement)=>manage.render(target)},
   {id:'diagnostics',label:'About',render:(target:HTMLElement)=>diagnostics.render(target)}];
  const buttons:HTMLButtonElement[]=[];
  const selectTab=async(index:number)=>{
+  inspector.dispose();
   const request=++selectionRequest;
   buttons.forEach((button,i)=>{button.setAttribute('aria-selected',String(i===index));button.tabIndex=i===index?0:-1;});
   await router.show(async target=>{

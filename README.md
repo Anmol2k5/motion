@@ -5,28 +5,51 @@ panel for Adobe Premiere Pro.
 
 ## Status
 
-StateMotion is a development alpha with a C++17 CPU renderer and a UXP panel
+StateMotion is a development alpha with a C++17 renderer, optional OpenCL GPU processing and a UXP panel
 for Premiere Pro 26.3+. The current code needs a fresh Windows native rebuild
 and Adobe host certification before release.
 
 Implemented development workflow:
 
 - A/B position, scale, rotation, anchor and opacity controls
-- Seven progress modes, three alignments, custom easing, spring and bounce
+- Seven progress modes, three alignments, custom easing, spring, bounce, anticipation and overshoot
 - Crop/rounded masks, gradient strokes, alpha glow, shadows and shutter sampling
 - Safe staged parameter transactions with per-clip results and explicit cancellation
-- Original presets, live capture, search, favorites, collections, import/export
+- 105 original presets with hover previews, adjustable thumbnail size, search and favorites
+- Manage view with sample playback, A/B dragging, live sequence snapshots, selective paste and matching clips
+- Organize view for collections, capture and import/export
 - Canonical-value validation, explicit legacy preset migration and storage recovery
 - Diagnostics, deterministic contract generation and reproducible panel packaging
 
 Linux verification covers SDK-free math/rendering and injected host/UI behavior.
 It does not certify Premiere load/render, saved projects, native undo or export.
-GPU rendering, a macOS native port and consumer installers remain outside this alpha.
+Hardware GPU performance, a macOS native port and installer delivery remain unverified.
 
-Binding revision 5 corrects popup wire indexing while retaining the 70 parameter
-IDs. Older project effects retain their historical native interpretation and are
-read-only to the new panel; supported historical preset files can be imported.
+Binding revision 6 appends anticipation and overshoot at disk IDs 67 and 68.
+The first 70 parameters retain their order. The panel requires a matching
+72-parameter native effect for editing. Revision 5 preset files can be imported.
+Older native effects remain read-only in the panel.
 See [development installation](docs/releases/v0.1-alpha-installation.md).
+
+## Using the panel
+
+1. Select a Premiere video clip. In **Presets**, hover over a thumbnail or switch to **List** for manual scrubbing. Click a card to apply it. **New preset** saves the current effect.
+2. In **Manage**, choose A or B and drag the sample. The position commits once on release. Adjust timing and easing under Transition. Custom Bézier exposes two draggable handles. Spring and Bounce show the sampled curve. Bounce Hang flattens each peak without moving its impacts. A value of zero retains the original parabola.
+3. For cross-clip edits, use **Copy**, select destination clips, then **Refresh**. Choose included groups and paste to the desired endpoints. **Clip actions** copies or swaps endpoints within each clip instead.
+4. For batch updates, select a source, **Refresh** and **Find matching** before editing. Change the source parameters, then **Update matching**. This selects the source and matches in the timeline. Each match gets a separate transaction. A changed target fails validation. Refresh after changing the selection to retarget normal edits.
+5. **Organize** manages saved presets and collections. **About** shows diagnostics.
+
+### Sequence and motion previews
+
+**Manage → Live sequence** samples the active sequence at its playhead, including visible tracks and applied effects. The panel checks again 250 ms after a capture finishes. It refreshes after edits and periodically when parked. Temporary JPEGs are read locally and removed. A capture error restores the sample view. **Back to sample** stops polling. Use the Program Monitor to judge playback speed, alpha and final color.
+
+**Manage → Transition** includes Anticipation and Overshoot in percent of the A/B distance. At 10% each, a linear 0 to 100 move visits −10 and 110 before settling at 100. Each enabled phase occupies one sixth of each automatic leg. Spring or bounce can add their own excursions. Manual and hold modes bypass easing. Both new defaults are zero.
+
+### OpenCL rendering
+
+The Windows effect tries the system OpenCL 1.2 driver on a GPU that supports double precision. It uploads premultiplied pixels from the Adobe software render callback and reads back the result. It uses the CPU when unavailable, busy or unsuccessful. This path still incurs host memory transfers. Set `STATEMOTION_DISABLE_OPENCL=1` before starting Premiere to force CPU rendering. See [desktop checks](docs/releases/v0.1-alpha-desktop-smoke.md) for comparison steps.
+
+See the [walkthrough comparison](docs/research/motion-panel-observations.md) for outstanding verification.
 
 ## Clean-room development
 

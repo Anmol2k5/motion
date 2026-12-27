@@ -38,6 +38,8 @@ struct EasingCurve {
     double bounceHeightDecay = 0.5;
     double bounceTimeDecay = 0.5;
     double bounceHangTime = 0.0;
+    double anticipation = 0.0;
+    double overshoot = 0.0;
 };
 
 // Evaluate easing. `linear` is clamped to [0,1]; spring may overshoot.

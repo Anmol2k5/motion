@@ -32,8 +32,8 @@ enum class EasingMode : int {
 };
 
 inline constexpr int kSchemaVersion = 1;
-inline constexpr int kBindingRevision = 5;
-inline constexpr int kParameterCount = 70;
+inline constexpr int kBindingRevision = 6;
+inline constexpr int kParameterCount = 72;
 
 inline constexpr int kContractSchemaVersion = 1;
 inline constexpr int kContractParameterCount = 2;
@@ -105,6 +105,8 @@ inline constexpr int kGlowRadiusB = 216;
 inline constexpr int kMotionBlurEnabled = 300;
 inline constexpr int kMotionBlurShutterAngle = 301;
 inline constexpr int kMotionBlurSamples = 302;
+inline constexpr int kTransitionAnticipation = 67;
+inline constexpr int kTransitionOvershoot = 68;
 
 } // namespace ids
 } // namespace statemotion

@@ -19,15 +19,15 @@ export interface ParameterBinding {
   oldDefault: number | string | boolean;
 }
 
-export const CONTRACT_DIGEST = "156082aadbd4f0a4da0b94caf1100d94c2d43b1097b5c4ac9c813ded32f586be";
+export const CONTRACT_DIGEST = "bf1bc008e54284df1258f6317a62d9efd149484209bbcc7fff5ce811975439a0";
 export const SCHEMA_VERSION = 1;
-export const BINDING_REVISION = 5;
-export const PARAMETER_COUNT = 70;
+export const BINDING_REVISION = 6;
+export const PARAMETER_COUNT = 72;
 
 export const BINDINGS: ParameterBinding[] = [
   { logicalId: "contract.schemaVersion", diskId: 1, wireName: "SM Schema Version", nativeType: "FLOAT_SLIDER", stateOwnership: "metadata", timeVariance: "static", defaultVal: 1, validMin: 1, validMax: 9999, uiMin: 1, uiMax: 9999, enumRef: "", oldDefault: 1 },
-  { logicalId: "contract.parameterCount", diskId: 2, wireName: "SM Param Count", nativeType: "FLOAT_SLIDER", stateOwnership: "metadata", timeVariance: "static", defaultVal: 70, validMin: 1, validMax: 9999, uiMin: 1, uiMax: 9999, enumRef: "", oldDefault: 20 },
-  { logicalId: "contract.bindingRevision", diskId: 3, wireName: "SM Binding Rev", nativeType: "FLOAT_SLIDER", stateOwnership: "metadata", timeVariance: "static", defaultVal: 5, validMin: 1, validMax: 9999, uiMin: 1, uiMax: 9999, enumRef: "", oldDefault: 1 },
+  { logicalId: "contract.parameterCount", diskId: 2, wireName: "SM Param Count", nativeType: "FLOAT_SLIDER", stateOwnership: "metadata", timeVariance: "static", defaultVal: 72, validMin: 1, validMax: 9999, uiMin: 1, uiMax: 9999, enumRef: "", oldDefault: 20 },
+  { logicalId: "contract.bindingRevision", diskId: 3, wireName: "SM Binding Rev", nativeType: "FLOAT_SLIDER", stateOwnership: "metadata", timeVariance: "static", defaultVal: 6, validMin: 1, validMax: 9999, uiMin: 1, uiMax: 9999, enumRef: "", oldDefault: 1 },
   { logicalId: "transition.mode", diskId: 50, wireName: "SM Mode", nativeType: "POPUP", stateOwnership: "transition", timeVariance: "static", defaultVal: 0, validMin: 0, validMax: 0, uiMin: 0, uiMax: 0, enumRef: "ProgressMode", oldDefault: 0 },
   { logicalId: "transition.alignment", diskId: 51, wireName: "SM Alignment", nativeType: "POPUP", stateOwnership: "transition", timeVariance: "static", defaultVal: 0, validMin: 0, validMax: 0, uiMin: 0, uiMax: 0, enumRef: "AlignmentMode", oldDefault: 0 },
   { logicalId: "transition.durationSeconds", diskId: 52, wireName: "SM Duration", nativeType: "FLOAT_SLIDER", stateOwnership: "transition", timeVariance: "static", defaultVal: 1, validMin: 0, validMax: 3600, uiMin: 0, uiMax: 10, enumRef: "", oldDefault: 1 },
@@ -95,6 +95,8 @@ export const BINDINGS: ParameterBinding[] = [
   { logicalId: "motionBlur.enabled", diskId: 300, wireName: "SM MBlur Enabled", nativeType: "CHECKBOX", stateOwnership: "transition", timeVariance: "static", defaultVal: false, validMin: 0, validMax: 0, uiMin: 0, uiMax: 0, enumRef: "", oldDefault: false },
   { logicalId: "motionBlur.shutterAngle", diskId: 301, wireName: "SM MBlur Angle", nativeType: "FLOAT_SLIDER", stateOwnership: "transition", timeVariance: "static", defaultVal: 180, validMin: 0, validMax: 720, uiMin: 0, uiMax: 360, enumRef: "", oldDefault: 180 },
   { logicalId: "motionBlur.samples", diskId: 302, wireName: "SM MBlur Samples", nativeType: "FLOAT_SLIDER", stateOwnership: "transition", timeVariance: "static", defaultVal: 8, validMin: 2, validMax: 64, uiMin: 2, uiMax: 32, enumRef: "", oldDefault: 8 },
+  { logicalId: "transition.anticipation", diskId: 67, wireName: "SM Anticipation", nativeType: "FLOAT_SLIDER", stateOwnership: "transition", timeVariance: "static", defaultVal: 0, validMin: 0, validMax: 100, uiMin: 0, uiMax: 100, enumRef: "", oldDefault: 0 },
+  { logicalId: "transition.overshoot", diskId: 68, wireName: "SM Overshoot", nativeType: "FLOAT_SLIDER", stateOwnership: "transition", timeVariance: "static", defaultVal: 0, validMin: 0, validMax: 100, uiMin: 0, uiMax: 100, enumRef: "", oldDefault: 0 },
 ];
 
 const byLogicalId = new Map<string, ParameterBinding>(

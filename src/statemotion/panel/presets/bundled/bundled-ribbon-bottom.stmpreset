@@ -1,0 +1,33 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-ribbon-bottom",
+  "name": "Ribbon Bottom",
+  "description": "Round the leading edge as the image opens.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "reveals",
+    "ribbon",
+    "bottom"
+  ],
+  "category": "Reveals",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "crop.bottom.a": 1,
+    "transition.durationSeconds": 0.8,
+    "crop.cornerRadius.a": 1,
+    "transform.scaleX.a": 1.18,
+    "transform.scaleY.a": 1.18,
+    "transition.easing": 2
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-badge-ne",
+  "name": "Badge NE",
+  "description": "Spring a bordered portrait into the corner.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "picture in picture",
+    "badge",
+    "ne"
+  ],
+  "category": "Picture in Picture",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.position.b": {
+      "x": 0.81,
+      "y": 0.19
+    },
+    "transform.scaleX.b": 0.29,
+    "transform.scaleY.b": 0.29,
+    "transition.durationSeconds": 0.65,
+    "transition.easing": 5,
+    "crop.left.b": 0.21875,
+    "crop.right.b": 0.21875,
+    "crop.cornerRadius.b": 1,
+    "stroke.enabled.b": true,
+    "stroke.width.b": 10,
+    "stroke.color1.b": "#fad992",
+    "stroke.color2.b": "#e372aa",
+    "transition.spring.damping": 0.64
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

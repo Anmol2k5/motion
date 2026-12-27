@@ -15,8 +15,8 @@
   "collectionIds": [],
   "compatibleContract": {
     "schemaVersion": 1,
-    "bindingRevision": 5,
-    "parameterCount": 70
+    "bindingRevision": 6,
+    "parameterCount": 72
   },
   "parameters": {
     "transform.position.a": {

@@ -17,7 +17,7 @@ let passed = 0;
 function pass(name: string) { console.log(`PASS  ${name}`); passed++; }
 
 const presets = BUNDLED_PRESETS;
-assert.ok(presets.length >= 12 && presets.length <= 20, `preset count in scope (got ${presets.length})`);
+assert.ok(presets.length === 105, `preset count in scope (got ${presets.length})`);
 pass(`starter preset count within scope (${presets.length})`);
 
 // Unique preset ids + unique names (no duplicate presets).

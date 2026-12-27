@@ -1,3 +1,5 @@
+import {sameSettings} from '../domain/transfer.ts';
+import type {ParameterValues} from '../domain/presetSchema.ts';
 import { validatePreset } from '../domain/presetSchema.ts';
 import { validateParameterValues,canonicalDefault } from '../domain/parameterValues.ts';
 // StateMotion Preset Panel — PremiereAdapter (thin host seam).
@@ -17,6 +19,8 @@ export interface ClipRef {
 }
 
 export interface HostBridge {
+  sequenceClips?():Promise<ClipRef[]>;
+  selectClips?(clips:ClipRef[]):Promise<void>;
   getSelection(): Promise<ClipRef[]>;
   hasStateMotionEffect(clip: ClipRef): Promise<boolean>;
   getContract(clip: ClipRef): Promise<{ schemaVersion: number; bindingRevision: number; parameterCount: number } | null>;
@@ -71,6 +75,27 @@ export class PremiereAdapter {
     }
     return {supported,unsupported};
   }
+  async addMissing(clips:ClipRef[]):Promise<ApplyReport>{
+    return this.exclusive(async()=>{
+      const report:ApplyReport={applied:[],failed:[],skipped:[],reasons:{}};
+      for(const clip of clips){
+        try{
+          await this.assertSelected(clip);
+          if(await this.host.hasStateMotionEffect(clip)){
+            report.skipped.push(clip.clipId);continue;
+          }
+          await this.transaction('StateMotion: add effect',clip,async()=>{
+            await this.host.applyEffect(clip);
+            await this.assertCompatible(clip);
+          });
+          report.applied.push(clip.clipId);
+        }catch{
+          report.failed.push(clip.clipId);report.reasons[clip.clipId]='Could not add a compatible effect';
+        }
+      }
+      return report;
+    });
+  }
   async applyPresetToSelection(preset:StateMotionPreset,selectionClipIds?:string[]):Promise<ApplyReport>{
     return this.exclusive(async()=>{
       const selected=await this.host.getSelection();
@@ -99,12 +124,47 @@ export class PremiereAdapter {
     });
   }
   async getContract(clip:ClipRef){return this.host.getContract(clip);}
-  async writeParameters(clip:ClipRef,values:Record<string,ParameterValue>):Promise<void>{
+  async findMatches(source:ClipRef,baseline:ParameterValues){
+    await this.assertSelected(source);
+    if(!this.host.sequenceClips)throw Error('Sequence access unavailable');
+    const matches:ClipRef[]=[];
+    for(const clip of await this.host.sequenceClips()){
+      if(clip.clipId===source.clipId)continue;
+      if(!await this.host.hasStateMotionEffect(clip))continue;
+      if(checkCompatibility(await this.host.getContract(clip)).level!==CompatLevel.Ok)continue;
+      if(sameSettings((await this.readState(clip)).parameters,baseline))matches.push(clip);
+    }
+    return matches;
+  }
+  async selectMatches(source:ClipRef,clips:ClipRef[],baseline:ParameterValues){
+    if(!this.host.selectClips)throw Error('Timeline selection unavailable');
+    await this.assertSelected(source);
+    for(const clip of clips){
+      if(!sameSettings((await this.readState(clip)).parameters,baseline))throw Error('Match changed');
+    }
+    await this.host.selectClips([source,...clips]);
+  }
+  async paste(clips:ClipRef[],values:ParameterValues,expected?:ParameterValues):Promise<ApplyReport>{
+    if(!Object.keys(values).length)throw Error('Empty paste');
+    const report:ApplyReport={applied:[],skipped:[],failed:[],reasons:{}};
+    for(const clip of clips){
+      try{
+        await this.writeParameters(clip,values,expected);
+        report.applied.push(clip.clipId);
+      }catch{
+        report.failed.push(clip.clipId);
+        report.reasons[clip.clipId]='Selection, settings or compatibility changed, or write failed';
+      }
+    }
+    return report;
+  }
+  async writeParameters(clip:ClipRef,values:Record<string,ParameterValue>,expected?:ParameterValues):Promise<void>{
     return this.exclusive(async()=>{
       const result=validateParameterValues(values);
       if(!result.ok)throw new Error('Invalid parameter values');
       await this.assertCompatible(clip);await this.assertSelected(clip);
       for(const id of Object.keys(values))if(await this.host.enumerateParamIndex(clip,getBinding(id)!.wireName)===undefined)throw new Error('Cannot resolve required parameter');
+      if(expected&&!sameSettings((await this.readState(clip)).parameters,expected))throw Error('Match changed');
       await this.transaction('StateMotion: edit parameters',clip,async()=>{
         for(const [id,value] of Object.entries(values))await this.host.writeLogical(clip,id,value);
       });
@@ -122,19 +182,26 @@ export class PremiereAdapter {
     return this.exclusive(async()=>{await this.assertSelected(clip);await this.assertCompatible(clip);await this.transaction('StateMotion: remove effect',clip,()=>this.host.removeEffect(clip));});
   }
   async swapStates(clip:ClipRef):Promise<void>{
+    return this.updateStates(clip,'swap');
+  }
+  private async updateStates(clip:ClipRef,action:'swap'|'copy-a-b'|'copy-b-a'):Promise<void>{
     return this.exclusive(async()=>{
       await this.assertSelected(clip);const state=await this.readState(clip);
       const values:Record<string,ParameterValue>={};
       for(const id of Object.keys(state.parameters)){
+        if(action==='copy-a-b'&&!id.endsWith('.b'))continue;
+        if(action==='copy-b-a'&&!id.endsWith('.a'))continue;
         const target=id.endsWith('.a')?id.slice(0,-2)+'.b':id.endsWith('.b')?id.slice(0,-2)+'.a':id;
         if(target!==id&&state.parameters[target]!==undefined)values[id]=state.parameters[target];
       }
-      await this.transaction('StateMotion: swap states',clip,async()=>{for(const [id,value] of Object.entries(values))await this.host.writeLogical(clip,id,value);});
+      if(!Object.keys(values).length)throw new Error('No paired state parameters available');
+      const label=action==='swap'?'swap states':action==='copy-a-b'?'copy A to B':'copy B to A';
+      await this.transaction('StateMotion: '+label,clip,async()=>{for(const [id,value] of Object.entries(values))await this.host.writeLogical(clip,id,value);});
     });
   }
-  async runSelectionAction(action:'swap'|'remove',clips:ClipRef[]):Promise<ApplyReport>{
+  async runSelectionAction(action:'swap'|'copy-a-b'|'copy-b-a'|'remove',clips:ClipRef[]):Promise<ApplyReport>{
     const report:ApplyReport={applied:[],skipped:[],failed:[],reasons:{}};
-    for(const clip of clips){try{if(action==='swap')await this.swapStates(clip);else await this.removeEffect(clip);report.applied.push(clip.clipId);}catch{report.failed.push(clip.clipId);report.reasons[clip.clipId]='Operation failed; retry this clip';}}
+    for(const clip of clips){try{if(action==='remove')await this.removeEffect(clip);else await this.updateStates(clip,action);report.applied.push(clip.clipId);}catch{report.failed.push(clip.clipId);report.reasons[clip.clipId]='Operation failed; retry this clip';}}
     return report;
   }
 }

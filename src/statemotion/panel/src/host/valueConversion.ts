@@ -29,7 +29,7 @@ for (const id of LOGICAL_IDS) {
   else if (id === 'transition.easing') CONVERSION_KIND[id] = 'identity';
   else if (id.startsWith('transition.curve')) CONVERSION_KIND[id] = 'identity';
   else if (id === 'transition.durationSeconds' || id === 'transition.delaySeconds') CONVERSION_KIND[id] = 'identity';
-  else if (id === 'transition.manualProgress') CONVERSION_KIND[id] = 'percent';
+  else if (id === 'transition.manualProgress' || id === 'transition.anticipation' || id === 'transition.overshoot') CONVERSION_KIND[id] = 'percent';
   else if (id.startsWith('transform.scale')) CONVERSION_KIND[id] = 'percent';
   else if (id.startsWith('transform.rotation')) CONVERSION_KIND[id] = 'degrees';
   else if (id.startsWith('transform.opacity')) CONVERSION_KIND[id] = 'percent';

@@ -3,7 +3,7 @@ import {PremiereAdapter} from './premiereAdapter.ts';
 import {BUNDLED_PRESETS} from '../starter/bundledPresets.ts';
 for(const phase of ['prepare','stage'])for(const action of ['edit','apply']){
  let selected='a',commits=0,cancels=0;
- const host={getSelection:async()=>[{clipId:selected}],hasStateMotionEffect:async()=>true,getContract:async()=>({schemaVersion:1,bindingRevision:5,parameterCount:70}),
+ const host={getSelection:async()=>[{clipId:selected}],hasStateMotionEffect:async()=>true,getContract:async()=>({schemaVersion:1,bindingRevision:6,parameterCount:72}),
  enumerateParamIndex:async()=>{if(phase==='prepare')selected='b';return 0;},readLogical:async()=>0,
  beginUndo:async()=>{},writeLogical:async()=>{if(phase==='stage')selected='b';},endUndo:async()=>{commits++;},cancelUndo:async()=>{cancels++;},applyEffect:async()=>{},removeEffect:async()=>{}};
  const adapter=new PremiereAdapter(host);

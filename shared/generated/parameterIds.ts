@@ -28,8 +28,8 @@ export enum EasingMode {
 }
 
 export const SCHEMA_VERSION = 1;
-export const BINDING_REVISION = 5;
-export const PARAMETER_COUNT = 70;
+export const BINDING_REVISION = 6;
+export const PARAMETER_COUNT = 72;
 
 export const ContractSchemaVersion = 1;
 export const ContractParameterCount = 2;
@@ -101,3 +101,5 @@ export const GlowRadiusB = 216;
 export const MotionBlurEnabled = 300;
 export const MotionBlurShutterAngle = 301;
 export const MotionBlurSamples = 302;
+export const TransitionAnticipation = 67;
+export const TransitionOvershoot = 68;

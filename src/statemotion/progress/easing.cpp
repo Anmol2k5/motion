@@ -63,7 +63,7 @@ namespace {
     }
 }  // namespace
 
-double evaluateEasing(EasingMode mode, const EasingCurve& curve, double linear) {
+static double baseEasing(EasingMode mode, const EasingCurve& curve, double linear) {
     if (!std::isfinite(linear)) return 0.0;  // non-finite input -> deterministic 0
     double x = clamp01(linear);
 
@@ -158,8 +158,8 @@ double evaluateEasing(EasingMode mode, const EasingCurve& curve, double linear) 
                     double localT = t - currentT;
                     // Normalized time [-1, 1]
                     double nT = localT / currentT;
-                    // Parabola: 1 - currentH * (1 - nT^2)
-                    return 1.0 - currentH * (1.0 - nT * nT);
+                    // Flatten the apex while preserving impact times and peak height.
+                    return 1.0 - currentH * (1.0 - std::pow(std::abs(nT), 2 + 4 * clamp01(curve.bounceHangTime)));
                 }
                 t -= currentT * 2.0;
             }
@@ -168,6 +168,19 @@ double evaluateEasing(EasingMode mode, const EasingCurve& curve, double linear) 
         }
     }
     return x;  // unreachable; safe fallback
+}
+
+// Each enabled lead-in or settle occupies one sixth of an automatic leg.
+double evaluateEasing(EasingMode mode, const EasingCurve& curve, double linear) {
+    if (!std::isfinite(linear)) return 0.0;
+    const double a = std::isfinite(curve.anticipation) ? clamp01(curve.anticipation) : 0;
+    const double b = std::isfinite(curve.overshoot) ? clamp01(curve.overshoot) : 0;
+    if (a == 0 && b == 0) return baseEasing(mode,curve,linear);
+    const double x=clamp01(linear), start=a>0?1.0/6:0, end=b>0?5.0/6:1;
+    const auto smooth=[](double t){ return t*t*(3-2*t); };
+    if (x < start) return -a*smooth(x/start);
+    if (x > end) return 1+b*smooth((1-x)/(1-end));
+    return (1+a+b)*baseEasing(mode,curve,(x-start)/(end-start))-a;
 }
 
 }  // namespace statemotion

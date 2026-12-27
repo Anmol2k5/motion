@@ -11,9 +11,9 @@ let passed = 0;
 function pass(name: string) { console.log(`PASS  ${name}`); passed++; }
 
 (() => {
-  assert.ok(BUNDLED_PRESETS.length >= 12 && BUNDLED_PRESETS.length <= 20, 'ponytail target 12-20 presets');
+  assert.ok(BUNDLED_PRESETS.length === 105, 'expected 105 presets');
   assert.strictEqual(new Set(BUNDLED_PRESETS.map((p) => p.presetId)).size, BUNDLED_PRESETS.length, 'preset ids unique');
-  pass(`bundled library has ${BUNDLED_PRESETS.length} unique original presets (target 12-20)`);
+  pass(`bundled library has ${BUNDLED_PRESETS.length} unique original presets (target 105)`);
 })();
 
 (() => {

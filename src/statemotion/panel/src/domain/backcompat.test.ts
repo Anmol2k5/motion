@@ -78,9 +78,20 @@ function pass(name: string) { console.log(`PASS  ${name}`); passed++; }
 (() => {
   const ro = checkCompatibility({ schemaVersion: 1, bindingRevision: 1, parameterCount: 20 });
   assert.strictEqual(ro.level, CompatLevel.ReadOnly, 'older project is read-only');
-  const cur = checkCompatibility({ schemaVersion: 1, bindingRevision:5, parameterCount: PARAMETER_COUNT });
+  const cur = checkCompatibility({ schemaVersion: 1, bindingRevision:6, parameterCount: PARAMETER_COUNT });
   assert.strictEqual(cur.level, CompatLevel.Ok, 'current contract is Ok');
   pass('C: older project contract is ReadOnly');
 })();
 
 console.log(`\nALL PASSED (${passed})`);
+
+import {BUNDLED_PRESETS} from '../starter/bundledPresets.ts';
+import {canonicalDefault} from './parameterValues.ts';
+const revisionFive={schemaVersion:1,bindingRevision:5,parameterCount:70};
+assert.equal(checkCompatibility(revisionFive).level,CompatLevel.ReadOnly);
+const upgraded=deserializePreset(JSON.stringify({...BUNDLED_PRESETS[0],compatibleContract:revisionFive}));
+assert.equal(upgraded.compatibleContract.bindingRevision,6);
+assert.equal(upgraded.compatibleContract.parameterCount,72);
+assert.deepEqual(upgraded.parameters,BUNDLED_PRESETS[0].parameters);
+for(const id of ['transition.anticipation','transition.overshoot'])assert.equal(canonicalDefault(id),0);
+console.log('PASS revision 5 preset import and read-only effect compatibility');

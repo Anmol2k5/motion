@@ -7,7 +7,7 @@ import {startPanel} from '../bootstrap.ts';
 import {BUNDLED_PRESETS} from '../starter/bundledPresets.ts';
 async function setup(){
  const {container}=installDom(),fs=new MemoryFs(),repo=new PresetRepository(fs,'data');
- const adapter={detectSelection:async()=>({supported:[{clipId:'a'}],unsupported:[]}),getContract:async()=>({schemaVersion:1,bindingRevision:5,parameterCount:70}),applyPresetToSelection:async()=>({applied:['a'],failed:[],skipped:[],reasons:{}})};
+ const adapter={detectSelection:async()=>({supported:[{clipId:'a'}],unsupported:[]}),getContract:async()=>({schemaVersion:1,bindingRevision:6,parameterCount:72}),applyPresetToSelection:async()=>({applied:['a'],failed:[],skipped:[],reasons:{}})};
  const interaction={prompt:async()=>null,confirm:async()=>true,importPreset:async()=>null,exportPreset:async()=>false};
  await startPanel(container,{repo,adapter,interaction} as never);return {root:container as unknown as TestElement,fs,repo};
 }

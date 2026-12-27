@@ -1,6 +1,9 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 // StateMotion native effect - entry point and CPU transform render.
 //
-// Registers the "StateMotion" effect with the permanent match name and its 70
+// Registers the "StateMotion" effect with the permanent match name and its 72
 // parameters (progress, transform, crop, shadow). Render() reads native params
 // via disk-ID adapters, builds canonical A/B states, evaluates progress from
 // clip-local host time, interpolates, converts to renderer units, and
@@ -14,6 +17,7 @@
 #include "statemotion_point_default.hpp"
 #include "statemotion_world_pixels.hpp"
 #include "../renderer/frame_render.hpp"
+#include "../renderer/opencl_render.hpp"
 
 // Minimal error-propagation macro: run the call and return on the first error.
 #define SM_ERR(x)                    \
@@ -116,7 +120,9 @@ registerStateMotionParameters(
             def.u.fs_d.dephault = static_cast<PF_FpShort>(b.defaultNum);
             def.u.fs_d.precision = static_cast<A_short>(b.precision);
             const bool percent = (::strstr(b.logicalId, "scale") != nullptr) ||
-                                 (::strstr(b.logicalId, "opacity") != nullptr);
+                                 (::strstr(b.logicalId, "opacity") != nullptr) ||
+                                 b.diskId == statemotion::ids::kTransitionAnticipation ||
+                                 b.diskId == statemotion::ids::kTransitionOvershoot;
             def.u.fs_d.display_flags = percent
                 ? PF_ValueDisplayFlag_PERCENT
                 : PF_ValueDisplayFlag_NONE;
@@ -370,6 +376,8 @@ Render(
     // Enforce 2..64 range for samples if enabled
     const int mblurSamples = (mblurEnabled && mblurSamplesRaw >= 2) ? (mblurSamplesRaw < 64 ? mblurSamplesRaw : 64) : 1;
 
+    const double anticipation = SM_RD(kTransitionAnticipation)->u.fs_d.value / 100.0;
+    const double overshoot = SM_RD(kTransitionOvershoot)->u.fs_d.value / 100.0;
     #undef SM_RD
 
     // Premiere exposes runtime POINT values as pixels in fixed 16.16.
@@ -406,7 +414,7 @@ Render(
         in_data->current_time,in_data->total_time,in_data->time_scale,
         statemotion::native::modeFromPopup(modeIdx,bindingRevision),statemotion::native::alignmentFromPopup(alignIdx,bindingRevision),
         dur,delay,manual,static_cast<statemotion::EasingMode>(statemotion::native::popupValue(easingIdx,7,bindingRevision)),
-        {cx1,cy1,cx2,cy2,springFreq,springDamp,springVel,bounceCount,bounceHDecay,bounceTDecay,bounceHang});
+        {cx1,cy1,cx2,cy2,springFreq,springDamp,springVel,bounceCount,bounceHDecay,bounceTDecay,bounceHang,anticipation,overshoot});
     if(!statemotion::evaluateProgress(frame.progress).ok){smIdentityCopy(src,dst);return err;}
     frame.sampleCount=mblurEnabled?mblurSamples:1;
     frame.shutterSeconds=(mblurEnabled&&in_data->time_scale>0)?
@@ -448,7 +456,8 @@ Render(
     fxB.glowEnabled=glowEnB;
     fxB.glowAmount=(glowAmountB/100.0);
     fxB.glowRadius=glowRadiusB;
-    statemotion::renderFrame(frame,sample,&ctx,W,H,dstPix.data());
+    if (!statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H))
+        statemotion::renderFrame(frame,sample,&ctx,W,H,dstPix.data());
 
     smPixelsToWorld(dstPix, dst);
 
@@ -474,6 +483,9 @@ EntryPointFunc(
         break;
     case PF_Cmd_GLOBAL_SETUP:
         err = GlobalSetup(in_data, out_data, params, output);
+        break;
+    case PF_Cmd_GLOBAL_SETDOWN:
+        statemotion::compute::shutdown();
         break;
     case PF_Cmd_PARAMS_SETUP:
         err = ParamsSetup(in_data, out_data, params, output);

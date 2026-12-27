@@ -1,0 +1,37 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "bundled-polar-frame",
+  "name": "Polar Frame",
+  "description": "Reveal a rounded gradient border and shadow.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "styles",
+    "polar",
+    "frame"
+  ],
+  "category": "Styles",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transform.scaleX.b": 0.85,
+    "transform.scaleY.b": 0.85,
+    "stroke.enabled.b": true,
+    "stroke.color1.b": "#ffffff",
+    "stroke.color2.b": "#8fa0bb",
+    "stroke.width.b": 14,
+    "crop.cornerRadius.b": 0.22,
+    "shadow.opacity.b": 0.55,
+    "shadow.distance.b": 16,
+    "shadow.softness.b": 28
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}
