@@ -20,7 +20,7 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
   const duration=el('input',{class:'sm-input',type:'number',min:'0',max:'3600',step:'.05',placeholder:'Preset timing','aria-label':'Optional duration in seconds'});
   duration.style.width='110px';
   const status=el('p',{class:'sm-operation-status',role:'status','aria-live':'polite'}),detail=el('div',{class:'sm-bake-preview'});
-  let receipt:BakeReceipt|undefined;let restoreChosen=new Set<BakeProperty>();let restoreReviewed=false;let restoreVersion=0;
+  let receipt:BakeReceipt|undefined=adapter?.latestReceipt?.();let restoreChosen=new Set<BakeProperty>();let restoreReviewed=false;let restoreVersion=0;
   const restoreArea=el('div',{class:'sm-owned-restore'});
   let revision=0,busy=false,disposed=false,review:BakeReview|undefined,reviewRevision=-1;
   let timingInputs=new Map<BakeProperty,{duration:HTMLInputElement;delay:HTMLInputElement;alignment:HTMLSelectElement}>();
@@ -134,6 +134,6 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
   // an Undo button: an already committed host action cannot be silently undone.
   cancelButton.addEventListener('click',()=>{invalidate();status.textContent='Review cleared. If a host write was already dispatched, inspect Effect Controls.'});
   for(const control of [sampling,override,duration])control.addEventListener('change',invalidate);
-  refresh();
+  refresh();renderRestore();
   return {refresh,dispose(){disposed=true;revision++;review=undefined;receipt=undefined;root.remove()}};
 }

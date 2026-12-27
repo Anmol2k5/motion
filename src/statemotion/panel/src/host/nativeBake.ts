@@ -55,7 +55,7 @@ export function createNativeBakeAdapter(runtime?:Runtime){
   const host=runtime??(globalThis as {require?:(name:string)=>unknown}).require?.('premierepro') as Runtime|undefined;
   if(!host?.Project?.getActiveProject||!host.TickTime?.createWithTicks||!host.PointF||!host.ClipProjectItem?.cast||!Number.isInteger(host.Keyframe?.INTERPOLATION_MODE_LINEAR))return undefined;
   const reviews=new WeakMap<BakeReview,ReviewRecord>();
-  const receipts=new WeakMap<BakeReceipt,ReviewRecord>();
+  const receipts=new WeakMap<BakeReceipt,ReviewRecord>();let latest:BakeReceipt|undefined;
   let busy=false;
   async function snapshot(request:NativeBakeRequest):Promise<ReviewRecord>{
     const p=await host!.Project.getActiveProject(),seq=await p?.getActiveSequence();
@@ -149,6 +149,7 @@ export function createNativeBakeAdapter(runtime?:Runtime){
     }
   }
   return {
+    latestReceipt:()=>latest,
     async review(request:NativeBakeRequest):Promise<BakeReview>{
       if(busy)throw Error('A native bake is already active');
       const compatible=bakeCompatibility(request.preset);
@@ -182,7 +183,7 @@ export function createNativeBakeAdapter(runtime?:Runtime){
         check(lockEntered&&committed,'Premiere refused bake transaction');
         await verify(record,true);
         const receipt:BakeReceipt={label:record.request.preset.name,properties:[...record.request.properties],clips:record.clips.length};
-        receipts.set(receipt,record);
+        receipts.set(receipt,record);if(latest)receipts.delete(latest);latest=receipt;
         return {verified:true as const,count:record.clips.reduce((n,c)=>n+c.jobs.reduce((m,j)=>m+j.plan.keys.length,0),0),receipt};
       }catch(e){
         if(transactionAttempted)throw Error((e instanceof Error?e.message:String(e))+'. Do not retry blindly: inspect Effect Controls and Undo the StateMotion transaction if it was applied.');
@@ -239,10 +240,10 @@ export function createNativeBakeAdapter(runtime?:Runtime){
         const remaining=record.clips[0].jobs.map(j=>j.plan.property);
         receipts.delete(receipt);
         const next:BakeReceipt|undefined=remaining.length?{label:receipt.label,properties:remaining,clips:receipt.clips}:undefined;
-        if(next)receipts.set(next,record);
+        if(next)receipts.set(next,record);if(latest===receipt)latest=next;
         return {verified:true as const,receipt:next,restored:properties.length};
       }catch(e){
-        if(attempted){receipts.delete(receipt);throw Error((e instanceof Error?e.message:String(e))+'. Inspect Effect Controls and Undo the restore transaction if applied.')}
+        if(attempted){receipts.delete(receipt);if(latest===receipt)latest=undefined;throw Error((e instanceof Error?e.message:String(e))+'. Inspect Effect Controls and Undo the restore transaction if applied.')}
         throw e;
       }finally{busy=false}
     }
