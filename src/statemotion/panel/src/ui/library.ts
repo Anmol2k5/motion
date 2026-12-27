@@ -53,7 +53,8 @@ export class LibraryView {
    try{
     const source=loaded??await this.repo.list();if(generation!==this.generation||request!==refreshId)return;
     loaded=source;
-    const all=this.keyframeMode?source.filter(supportsKeyframePreset):source;
+    const modeAtRender=this.keyframeMode;
+    const all=modeAtRender?source.filter(supportsKeyframePreset):source;
     const lib=this.getLibrary(),model=buildLibraryViewModel(all,lib,this.view,CATEGORIES);
     this.preview.stop();
     clear(grid);clear(chips);
@@ -110,11 +111,14 @@ export class LibraryView {
      const svg=svgFromString(renderPreviewSvg(preset));
      const card=el('div',{class:'sm-card',tabindex:'0',role:'button','aria-label':preset.name,'data-selected':String(this.selectedId===preset.presetId),title:preset.name},[svg,el('div',{class:'sm-card-name',text:preset.name}),el('div',{class:'sm-card-cat',text:preset.category})]);
      const apply=()=>status.run(async()=>{
-      if(generation!==this.generation)return;
+      const current=()=>generation===this.generation&&request===refreshId&&modeAtRender===this.keyframeMode;
+      if(!current())return;
       this.selectedId=preset.presetId;
       for(const item of grid.querySelectorAll('.sm-card'))item.setAttribute('data-selected',String(item===card));
-      if(this.keyframeMode&&this.cb.onChooseKeyframe){await this.cb.onChooseKeyframe(preset);status.element.textContent='Preset selected for keyframe review.';return;}
-      if((await this.cb.getSelectionCount())<=0){status.element.textContent='Select a video clip before applying a preset.';return;}
+      if(modeAtRender&&this.cb.onChooseKeyframe){await this.cb.onChooseKeyframe(preset);status.element.textContent='Preset selected for keyframe review.';return;}
+      const count=await this.cb.getSelectionCount();
+      if(!current()){status.element.textContent='Preset selection changed; apply again from the current library.';return;}
+      if(count<=0){status.element.textContent='Select a video clip before applying a preset.';return;}
       const report=await this.cb.onApply(preset);
       if(report)status.element.textContent=`${report.applied.length} applied, ${report.failed.length} failed, ${report.skipped.length} skipped. ${report.warning??''}`;
      });

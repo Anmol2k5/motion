@@ -19,3 +19,14 @@ assert.ok(root.querySelector('.sm-browser')!.classList.contains('sm-library-coll
 await root.querySelector('[data-mode="effect"]')!.click();assert.equal(root.querySelectorAll('.sm-card').length,105);
 await root.querySelector('.sm-card')!.click();assert.equal(applies,1);assert.equal(lookups,1);
 console.log('PASS one gallery, native candidate review callback, full effect application and collapsible library');
+// A pending selection read or a detached card cannot apply a preset after
+// switching modes/views, including a delayed native-host API completion.
+let release!:()=>void,started!:()=>void;
+const wait=new Promise<void>(resolve=>release=resolve),read=new Promise<void>(resolve=>started=resolve);
+const stale=new LibraryView({list:async()=>BUNDLED_PRESETS} as never,()=>lib,{getSelectionCount:async()=>{started();await wait;return 1;},onApply:()=>{assert.fail('stale card reached native effect');},onChooseKeyframe:()=>assert.fail('stale card switched mode'),onToggleFavorite:()=>{}});
+await stale.render(container);const oldCard=root.querySelector('.sm-card')!;
+const pending=oldCard.click();await read;stale.dispose();release();await pending;
+await stale.render(container);const detached=root.querySelector('.sm-card')!;
+await root.querySelector('[data-mode="keys"]')!.click();
+await detached.click();
+console.log('PASS stale card and pending host lookup cannot dispatch across tabs or modes');
