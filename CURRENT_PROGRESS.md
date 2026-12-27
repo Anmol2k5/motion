@@ -15,6 +15,6 @@
 - Windows installed effect untouched; temporary candidate replacement would require protected backup/restore at exact host test. UDT, AME, OpenSSL dev and native Premiere GPU SDK not located. Native host compilation is achievable, full commercial certification is not yet established.
 
 ## Candidate freeze
-- Final specialist revisions: native 105f350, curve 2d9f527, panel a76ac4d, licensing 2e90437, installer 09a234f, QA b188686. Source-only local commits integrated; native final includes actual SDK-checked callback guards and unsigned time scale handling. 
+- Final specialist revisions: native 105f350, curve 2d9f527, panel a76ac4d, licensing 2e90437, installer 09a234f, QA b188686. Source-only local commits integrated; native final includes actual SDK-checked callback guards and unsigned time scale handling.
 - Owner explicitly approved temporary backup/swap/restore of the exact already-installed StateMotion AEX for disposable host testing. No permission to modify other plugins, personal projects, update/install Adobe apps, or publish.
 - Final test results and exact Windows build evidence will be attached externally to this frozen source checkpoint. A successful build is not a completed host acceptance.
