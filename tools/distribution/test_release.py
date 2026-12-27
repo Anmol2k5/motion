@@ -18,6 +18,7 @@ import zipfile
 
 import release
 import update_catalog
+import build_setup
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = Path(release.__file__)
@@ -263,6 +264,12 @@ class CLIIntegrationTest(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         digest=json.loads(result.stdout)['manifestSha256']
         first=self.dir/'first.zip';second=self.dir/'second.zip'
+        with self.assertRaises(ValueError): build_setup.package_snapshot(self.out,digest)
+        manifest,snapshot=build_setup.package_snapshot(self.out,digest,True)
+        header=build_setup.pin_header(manifest,snapshot)
+        self.assertIn(digest.encode(),header)
+        self.assertIn(b'hostValidation = true',header)
+        self.assertIn(release.sha(snapshot['Install-StateMotion.ps1']).encode(),header)
         a=update_catalog.archive_release(self.out,digest,first)
         b=update_catalog.archive_release(self.out,digest,second)
         self.assertEqual(a,b); self.assertEqual(first.read_bytes(),second.read_bytes())

@@ -501,7 +501,8 @@ def assemble(args):
                              'originalNativeSha256': sha(native_original), 'releaseNativeSha256':sha(native),
                              'privateBuildReceiptSha256':sha(native_receipt_blob),
                              'status':'built', 'platform':'x64', 'configuration':'Release',
-                             'licenseProfile':native_evidence.get('licenseProfile','development'),'componentVersion':native_version}
+                             'licenseProfile':native_evidence.get('licenseProfile','development'),'componentVersion':native_version,
+                             'imports':pe_imports(native)}
     files = {'native': native, 'panel': panel, 'installer': installer,
              'panelEvidence': json_bytes({'kind':'fresh-lockfile-panel-build','source':source_info,
                                           'contract':contract,'panel':panel_info,'files':receipt['files'],
@@ -652,6 +653,8 @@ def verify_directory(directory: Path, expected: str):
     info = validate_panel(verified['panel'], panel_doc, panel_receipt)
     if info != panel_receipt.get('panel') or info['version'] != manifest['panelVersion'] or info['minimumPremiere'] != manifest['minimumPremiere']:
         fail('Panel identity inconsistent with release')
+    if native_receipt.get('imports') is not None and native_receipt['imports'] != pe_imports(verified['native']):
+        fail('Native import manifest inconsistent with release')
     if manifest['licenseProfile'] == 'commercial':
         pins = licensing_identity(native_receipt)
         if native_receipt.get('imports') != require_resolvable_imports(verified['native']):
