@@ -3,6 +3,7 @@ import { createServer as httpsServer } from 'node:https';
 import { timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { LicenseError } from './store.mjs';
+import { localPage } from './pages.mjs';
 
 const MAX_BODY = 64 * 1024;
 const USER_ROUTES = new Map([
@@ -87,11 +88,12 @@ function send(res, status, body) {
 }
 
 export function createLicenseServer({ store, adminToken, tls = null, trustedProxy = null,
-  limits = {}, onInternalError = () => {} }) {
+  limits = {}, onInternalError = () => {}, enableLocalPages = false }) {
   if (typeof adminToken !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(adminToken)) {
     throw new Error('High-entropy admin token required');
   }
   if (trustedProxy && !isIP(trustedProxy)) throw new Error('Trusted proxy must be an exact IP address');
+  if (enableLocalPages && (trustedProxy || tls)) throw new Error('Local development pages cannot run through a proxy or TLS production origin');
   const userLimit = limits.user ?? 45;
   const adminLimit = limits.admin ?? 60;
   const webhookLimit = limits.webhook ?? 300;
@@ -99,6 +101,20 @@ export function createLicenseServer({ store, adminToken, tls = null, trustedProx
   const handler = async (req, res) => {
     try {
       const url = req.url;
+      if (enableLocalPages && req.method === 'GET' && ['/operator','/purchase'].includes(url)) {
+        const peer=normalizeIp(req.socket.remoteAddress);
+        const local=normalizeIp(req.socket.localAddress);
+        const authority=(local==='::1'?'[::1]':'127.0.0.1')+':'+req.socket.localPort;
+        // Require direct loopback listener and literal host to defeat DNS
+        // rebinding; no reverse-proxy exposure of the development operator UI.
+        if(!['127.0.0.1','::1'].includes(peer)||peer!==local||
+           req.headers.host!==authority||req.headers.forwarded||
+           Object.keys(req.headers).some(k=>k.startsWith('x-forwarded-')))
+          throw problem('NOT_FOUND','Endpoint not found.',404);
+        const page=localPage(url.slice(1));const bytes=Buffer.from(page.html);
+        res.writeHead(200,{...page.headers,'Content-Length':bytes.length});
+        return res.end(bytes);
+      }
       if (req.method === 'GET' && url === '/healthz') return send(res, 200, { ok: true });
       if (req.method !== 'POST') throw problem('NOT_FOUND', 'Endpoint not found.', 404);
       const adminRoute = ADMIN_ROUTES.get(url);

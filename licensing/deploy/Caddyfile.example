@@ -1,7 +1,7 @@
 # Example only! Replace the domain and explicitly authorize deployment.
 # A TLS-enabled reverse proxy must overwrite (not append) X-Forwarded-For.
 license.example.invalid {
-  @admin path /v1/admin/*
+  @admin path /v1/admin/* /operator /purchase
   respond @admin 404
   reverse_proxy 127.0.0.1:8280 {
     header_up X-Forwarded-For {remote_host}

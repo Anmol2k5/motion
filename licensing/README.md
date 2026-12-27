@@ -299,3 +299,132 @@ customer-facing purchase/claim UI, production signing custody and pin
 migration, Windows executable/native host compile and certificate validation,
 Premiere/AME watermark/export or commercial installation testing still require
 actual external access. Linux tests cannot establish those results.
+
+## Integrated native panel licensing candidate (Windows)
+
+The production panel entrypoint may now construct `createHostLicenseController()`
+from the actual installed `statemotion-license.uxpaddon`, provided by the
+official Adobe Hybrid mechanism. No untrusted/local URL, fake native fallback,
+subprocess launch, browser credential access or localhost IPC server is used.
+The panel's existing secure store retains the service-issued renewable grant;
+the native bridge accepts only a bounded versioned protocol for device ID,
+signed lease installation, independent inspection and local clear. It verifies
+the pinned Ed25519 signature, device binding and time before changing the same
+protected %LOCALAPPDATA% StateMotion store used by the native render gate.
+The panel never receives a native activation token or a raw private key.
+Ordinary development/v5 panels without the genuine addon remain explicitly
+unconnected and perform no automatic network operations. A recovered CLI-only
+installation can be managed by re-entering its purchase key in the panel.
+
+For direct activation inside Premiere, Adobe officially requires Premiere 26.2+
+for Hybrid plugins. This repository's existing stricter 26.3 minimum remains
+unchanged. The owner's historically verified 26.0.2 cannot run this Hybrid
+bridge. Use the separate native activation utility and restart the host where
+the native effect itself is supported.
+
+Adobe official documentation:
+- https://developer.adobe.com/premiere/uxp/changelog/
+- https://developer.adobe.com/uxp/guides/how-to/hybrid-plugins/
+- https://developer.adobe.com/uxp/guides/how-to/hybrid-plugins/build
+- https://developer.adobe.com/premiere/uxp/plugins/distribution/package/
+
+Provide official UXP Hybrid Plugin SDK (obtained through Adobe Developer
+Console) via `STATEMOTION_UXP_HYBRID_SDK`, in addition to the identical external
+release pin directory, static x64 OpenSSL 3 library, headers and dedicated HTTPS
+origin described above. From a clean Windows x64 VS Native Tools Prompt:
+
+```powershell
+node licensing/scripts/build-uxp-addon.mjs --check
+node licensing/scripts/build-uxp-addon.mjs
+node licensing/scripts/stage-hybrid-panel.mjs <addon-evidence-directory> <new-private-staging-directory>
+```
+
+The build must successfully compile/link the actual SDK entrypoint, verify x64
+PE DLL and expected imports/exports, and record source, public pin, crypto
+library, SDK-header and addon hashes. The staging step independently verifies
+these artifacts, builds the lockfile-bound panel, then generates a separate
+manifest v6 with enableAddon, the exact compiled HTTPS origin, unchanged
+panel ID/minimum host, and the Windows x64 addon payload. Use Adobe UDT on a
+supported Premiere installation to package and validate the actual CCX. Do not
+rename a development archive to .ccx or lower the manifest/API requirement.
+The existing commercial assembler requires an independently certified matching
+panel package; the new candidate staging does not bypass that release gate.
+SDK ABI compilation, Windows DPAPI execution, UDT packaging and real Premiere
+and AME testing remain unverified without those external prerequisites.
+No release keys/certificates or API credentials are part of the candidate.
+
+The render gate uses a cached signed lease, refreshed during host lifecycle
+rather than during each render. Restart Premiere Pro and Media Encoder after
+activation, lease restore, renewal, local clear or deactivation before testing
+the changed rendering entitlement. UI verification is installed lease evidence,
+not a claim that a current open render sequence has already changed.
+
+## Local sandbox operator and customer workflows
+
+Start the existing server with `SM_LICENSE_LOCAL_PAGES=true` in an isolated
+development environment. It refuses production, non-loopback bind, TLS proxy
+and live payment configurations. With a disposable private database and
+synthetic test data, open:
+
+- `http://127.0.0.1:8280/operator`: authenticated license/order lookup, audit,
+  reviewed entitlement creation (single/multiple-device or manual fixed-term
+  / perpetual), support key rotation, revocation, seat release and expiry
+  changes. Enter the private development operator token locally. It is never
+  saved in browser storage or placed in a URL. Reviewed mutations require a
+  checkbox and confirmation. Issued/recovered credentials are shown only in
+  response to that operation and may be cleared immediately.
+- `http://127.0.0.1:8280/purchase`: explicitly prepare a checkout, retain its
+  private recovery code, open a separately reviewed merchant test checkout,
+  and retrieve a license only after the service's verified signed webhook.
+  No automatic navigation or payment; test mode product/variant and URL must
+  be configured manually from the merchant's test dashboard. Never use real
+  card details. This screen needs no external fonts, scripts or tracking.
+
+Both pages are off by default, reject forwarded/proxy requests and nonliteral
+loopback Host values, enforce nonce CSP and no-store/referrer policies, and
+never persist secrets to browser storage. Actual merchant dashboard/test
+account access, trusted public checkout UI deployment, customer email
+delivery, recurring subscription webhook integration and a commercial
+purchase/activation test remain separate external release requirements.
+
+Local test commands (generated throwaway secrets and signed synthetic events,
+no payments; Linux native fixture storage is not Windows DPAPI):
+
+```sh
+npm --prefix licensing test
+node licensing/scripts/test-native.mjs
+node licensing/scripts/test-pages-browser.mjs # needs working Chromium
+```
+
+The native test now exercises the actual TypeScript LicenseController through
+the real HTTP/SQLite service, native C++ panel-bridge command and independent
+native render gate: activation, reopening, renewal, deactivation and trial.
+It also checks wrong-installation lease, malformed request and signature
+rejection. Separately the browser fixture drives local operator and purchase
+UI using a synthetic signed payment event (never opens merchant checkout).
+If the available Chromium binary is absent/broken, the browser test fails
+rather than reporting success; static page/HTTP security and script checks
+still run in the main licensing suite.
+
+## Private database snapshot and recovery
+
+On POSIX, while the service is running or stopped, prepare owner-only
+directories outside source:
+
+```sh
+node licensing/scripts/backup-db.mjs backup /private/live/licenses.db /private/backups/new-snapshot
+node licensing/scripts/backup-db.mjs restore /private/backups/new-snapshot /private/restores/new-recovery
+```
+
+The online SQLite backup includes committed WAL contents and checks database
+schema, integrity and foreign keys. It writes a new private directory with
+`licenses.db` and `backup-info.json` checksum/size receipt; restore verifies
+bytes and creates a NEW private directory, never replacing a live database.
+Original signing key, key seed, webhook and operator secrets are not copied.
+Retain the original secret material separately under approved encrypted
+custody. Back up databases securely because they contain private entitlement,
+pseudonymous device/order and audit data including hashed credentials.
+The automated test restores a live active grant with the same fixture key
+seed/signing material, tests no-overwrite and rejects insecure/tampered backups.
+Windows backup ACL verification requires a separate operator-verified procedure
+before deployment; this script deliberately refuses Windows.

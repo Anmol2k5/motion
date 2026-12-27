@@ -61,7 +61,7 @@ export class LicenseController {
       (!activation||(nativeStatus.matchesLease&&nativeStatus.kind===activation.kind&&nativeStatus.expiresAt===activation.grant.expiresAt));
     if(verified&&nativeStatus.status==='verified'){
       if(activation){
-        this.publish({...empty('verified',nativeStatus.kind==='trial'?'Trial verified':'License verified','Validated by the native effect activation helper on this installation. Recheck online before the lease expires.'),canRenew:true,canDeactivate:true,expiresAt:nativeStatus.expiresAt});
+        this.publish({...empty('verified',nativeStatus.kind==='trial'?'Trial verified':'License verified','Signed lease validated by the native activation bridge on this installation. Restart Premiere Pro and Media Encoder after activation or removal. Recheck online before expiry.'),canRenew:true,canDeactivate:true,expiresAt:nativeStatus.expiresAt});
       }else{
         this.publish({...empty('recovery','Native activation verified; recovery needed','The native helper has a valid lease but the encrypted panel cache is missing. Enter the same purchase key to recover management controls. For a lost trial, contact support.'),canActivate:true,expiresAt:nativeStatus.expiresAt});
       }
