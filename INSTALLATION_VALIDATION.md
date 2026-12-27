@@ -1,0 +1,2 @@
+# Installation validation
+Customer setup source uses reviewed candidate hash inventory, exact package and UDT CCX gates, separate UAC/Adobe confirmation, repair/rollback. Existing installed effect preserved. No actual installer package asserted without valid UDT artifact and relevant build tools. Windows SDK toolchain verified in an isolated checkout; no global installations, existing project changes, certificates purchased, or release publication.

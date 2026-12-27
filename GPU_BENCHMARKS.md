@@ -1,0 +1,2 @@
+# GPU and CPU evidence
+Prior baseline hardware standalone OpenCL test and CPU renderer benchmarks are documented in production history. New bounded shutter accumulation evidence is maintained by native specialist. Distinguish (1) SDK-free numerical/CPU timing (2) real OpenCL kernel fixture on device (3) actual Adobe GPU resident processing and host playback/export; only the first two have previous evidence. Current dedicated Premiere C++ GPU SDK and CUDA toolchain unavailable; GPU memory/host FPS and macOS Metal not established.

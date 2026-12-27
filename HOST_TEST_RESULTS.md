@@ -1,0 +1,3 @@
+# Actual desktop host ledger (in progress)
+Detected Premiere Pro 26.0.2, Adobe Effect SDK, PiPL tool, VS 2022 MSVC v143, RTX-class Windows laptop. Adobe Media Encoder and UXP Developer Tool not found at standard installation locations. Existing StateMotion AEX differs from prior tested candidate. Neither personal projects nor existing installed plugin modified.
+Prior exact build 90c4955 was a genuine Windows development AEX and standalone OpenCL GPU test; does not attest to this round. Exact integrated candidate build and genuine Premiere project test evidence must be attached separately. Host-free fixture/video comparison is not actual Premiere execution.

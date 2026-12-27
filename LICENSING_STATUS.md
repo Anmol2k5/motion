@@ -1,0 +1,2 @@
+# Licensing
+Existing backend signed Ed25519 offline leases and device entitlement service remain intact. Workstream integrates reviewed panel activation with native verifier and local sandbox fixture. Production pins and credentials are not in the repository. Existing Premiere 26.0.2 cannot load the documented >=26.2 Hybrid native addon. Standalone local utility is a genuine supported alternate where compiled with correct Windows dependencies; never present fallback as integrated native activation. Live vendor/payment credentials or paid services not authorized.
