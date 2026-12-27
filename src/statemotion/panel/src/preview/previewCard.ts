@@ -38,7 +38,10 @@ export function renderPreviewSvg(p:StateMotionPreset):string{
   const opacity=state==='a'?(ghost?.45:.85):Math.min(1,Math.max(0,number(p,'transform.opacity.b')));
   return `<g transform="translate(${rounded(60+(point.x-.5)*60)} ${rounded(45+(point.y-.5)*45)}) rotate(${rotation})${flip}${shift((.5-pivot.x)*width,(.5-pivot.y)*height)}" opacity="${opacity.toFixed(2)}">${emblem(34*Math.abs(sx),34*Math.abs(sy),ghost)}</g>`;
  };
+ const checkerId='sm-check-'+(p.presetId??p.name).replace(/[^a-zA-Z0-9_-]/g,'-');
  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 11.25 120 67.5" role="img" aria-label="${escapeXml(p.name)}: schematic ${escapeXml(describePresetMotion(p))}">
+ <defs><pattern id="${checkerId}" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="#24242a"/><path d="M0 0H5V5H0ZM5 5H10V10H5Z" fill="#2c2b33"/></pattern></defs>
+ <rect x="0" y="11.25" width="120" height="67.5" fill="url(#${checkerId})"/>
  <g class="sm-endpoints">${endpoint('a')}${endpoint('b')}</g>
  <g class="sm-motion" opacity="0">${emblem(34,34)}</g>
  <rect class="sm-playhead" y="77" width="0" height="2" fill="#36C5D6"/></svg>`;

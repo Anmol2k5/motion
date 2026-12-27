@@ -6,12 +6,12 @@ import {createNativeBakeAdapter,type NativeBakeAdapter,type BakeReview,type Bake
 export interface NativeBakeOptions {
   getCurve?:()=>CurveDocument;
   getPreset?:()=>StateMotionPreset|undefined;
-  adapter?:NativeBakeAdapter;
+  adapter?:NativeBakeAdapter|null;
 }
 function format(v:BakeValue):string{return typeof v==='number'?String(Number(v.toFixed(4))):`(${Number(v.x.toFixed(4))}, ${Number(v.y.toFixed(4))})`}
 export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOptions={}){
   let adapter:NativeBakeAdapter|undefined;
-  try{adapter=options.adapter??createNativeBakeAdapter()}catch{/* browser and unsupported host */}
+  try{adapter=options.adapter===null?undefined:options.adapter??createNativeBakeAdapter()}catch{/* browser and unsupported host */}
   const root=el('section',{class:'sm-native-bake','aria-label':'Native Premiere keyframe workflow'});
   const help=el('p',{class:'sm-small',text:'Apply a compatible preset as editable Premiere Motion/Opacity keys on fresh clips. Select ordinary video clips at 100% forward speed. Existing keyframes and native StateMotion effects are protected.'});
   const source=el('h3'),props=el('div',{class:'sm-actionbar'}),sampling=el('select',{class:'sm-input','aria-label':'Frame sampling'});
