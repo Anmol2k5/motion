@@ -2,6 +2,9 @@
 #define STATEMOTION_HOST_TIME_HPP
 
 #include "progress_engine.h"  // ProgressInput, ids::*
+#include <array>
+#include <cstdint>
+#include <limits>
 
 namespace statemotion { namespace host {
 
@@ -15,6 +18,37 @@ inline double shutterDurationSeconds(bool enabled, long timeStep, long timeScale
     return std::abs(static_cast<double>(timeStep)) / static_cast<double>(timeScale) * (angle / 360.0);
 }
 
+
+// SDK checkout times are signed 32-bit integers. Refine the timebase as
+// much as safely possible so even a one-tick frame can be sampled at
+// subframe times. Do not wrap, extrapolate outside the visible timeline,
+// or assume the host can represent arbitrary double-valued times.
+struct ManualCheckoutTimes {
+    std::array<std::int32_t,64> time{};
+    std::int32_t step=0, scale=0, current=0;
+    int count=0;
+};
+inline ManualCheckoutTimes buildManualCheckoutTimes(long current, long total, long step,
+                       long scale, double shutterSeconds, int samples) noexcept {
+    ManualCheckoutTimes result;
+    if(scale<=0||total<=0||samples<2||samples>64||
+       !std::isfinite(shutterSeconds)||shutterSeconds<=0)return result;
+    const double limit=static_cast<double>((std::numeric_limits<std::int32_t>::max)());
+    const double largest=std::max({std::abs(static_cast<double>(current)),
+          static_cast<double>(total),std::abs(static_cast<double>(step)),static_cast<double>(scale)});
+    if(largest>limit)return result;
+    const double factor=std::min(1024.0,std::floor(limit/largest));
+    if(factor<1)return result;
+    result.step=static_cast<std::int32_t>(static_cast<double>(step)*factor);
+    result.scale=static_cast<std::int32_t>(static_cast<double>(scale)*factor);
+    result.current=static_cast<std::int32_t>(static_cast<double>(current)*factor);
+    for(int i=0;i<samples;++i){
+        const double offset=(static_cast<double>(i)/(samples-1)-.5)*shutterSeconds;
+        const double ticks=std::clamp(static_cast<double>(current)+offset*scale,0.0,static_cast<double>(total));
+        result.time[i]=static_cast<std::int32_t>(std::round(ticks*factor));
+    }
+    result.count=samples;return result;
+}
 
 // Convert Premiere clip-local layer timing (PF_InData: current_time, total_time,
 // time_scale; all in the same time_scale units) into the host-independent

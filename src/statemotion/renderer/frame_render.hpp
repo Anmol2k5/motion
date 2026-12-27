@@ -4,6 +4,7 @@
 #include "statemotion_render_input.hpp"
 #include "parallel_render.hpp"
 #include <vector>
+#include <array>
 namespace statemotion {
 struct FrameRenderInput {
  TransformState a,b;
@@ -13,16 +14,28 @@ struct FrameRenderInput {
  double shutterSeconds=0;
  int sampleCount=1;
  double gradientCycleSpeed=0;
+ // Optional host-checked values for the one keyframeable native parameter.
+ // Both CPU and standalone OpenCL use this same immutable shutter snapshot.
+ std::array<double,64> manualShutterProgress{};
+ int manualShutterCount=0;
 };
+inline int frameSampleCount(int requested,double shutterSeconds) noexcept {
+ return std::isfinite(shutterSeconds)&&shutterSeconds>0&&requested>1
+        ?std::clamp(requested,2,64):1;
+}
+inline double frameSampleOffset(int index,int count,double shutterSeconds) noexcept {
+ return count<=1?0:(static_cast<double>(index)/(count-1)-.5)*shutterSeconds;
+}
 // CPU and OpenCL consume the same per-shutter geometry and timing.
 inline std::vector<CpuRenderPlan> framePlans(const FrameRenderInput& input) {
  std::vector<CpuRenderPlan> plans;
- const int samples=std::isfinite(input.shutterSeconds)&&input.shutterSeconds>0&&input.sampleCount>1
-                   ?std::clamp(input.sampleCount,2,64):1;
+ const int samples=frameSampleCount(input.sampleCount,input.shutterSeconds);
  for(int i=0;i<samples;++i){
    auto progress=input.progress;
-   const double offset=samples==1?0:(static_cast<double>(i)/(samples-1)-.5)*input.shutterSeconds;
+   const double offset=frameSampleOffset(i,samples,input.shutterSeconds);
    progress.visibleElapsedSeconds+=offset;
+   if(progress.mode==ids::ProgressMode::Manual && input.manualShutterCount==samples)
+     progress.manualProgress=input.manualShutterProgress[i];
    auto evaluated=evaluateProgress(progress);
    if(!evaluated.ok)continue;
    const double t=evaluated.result.easedProgress;

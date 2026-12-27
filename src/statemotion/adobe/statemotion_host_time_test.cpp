@@ -65,6 +65,18 @@ int main() {
     check(shutterDurationSeconds(true,1001,30000,std::numeric_limits<double>::quiet_NaN())==0,"nonfinite shutter angle");
     check(shutterDurationSeconds(true,1001,30000,720)==2002.0/30000.0,"contract permits 720-degree shutter");
     check(shutterDurationSeconds(true,1001,30000,1440)==2002.0/30000.0,"out-of-range shutter angle clamped");
+    const auto fractional=buildManualCheckoutTimes(15,30,1,30,1.0/30.0,5);
+    check(fractional.count==5&&fractional.scale>30,"manual shutter refines timebase");
+    check(fractional.time[2]==fractional.current&&fractional.time[0]<fractional.current&&fractional.time[4]>fractional.current,"manual shutter centered at current time");
+    check(fractional.time[0]<fractional.time[1]&&fractional.time[1]<fractional.time[2]&&fractional.time[2]<fractional.time[3]&&fractional.time[3]<fractional.time[4],"subframe checkout times distinct");
+    const auto left=buildManualCheckoutTimes(0,30,1,30,1.0/30.0,5);
+    const auto right=buildManualCheckoutTimes(30,30,-1,30,1.0/30.0,5);
+    check(left.time[0]==0&&left.time[2]==0,"clip start shutter holds at boundary");
+    check(right.time[2]==right.scale&&right.time[4]==right.scale&&right.step<0,"clip end and reverse checkout step");
+    const auto maxTime=buildManualCheckoutTimes(2147483600L,2147483647L,-20,2147483647L,.5,64);
+    check(maxTime.count==64&&maxTime.scale==2147483647L&&maxTime.time[63]==2147483647L&&maxTime.time[0]>=0,"large SDK timebase cannot overflow");
+    check(buildManualCheckoutTimes(0,1,1,0,1,3).count==0,"invalid checkout timebase refused");
+    check(buildManualCheckoutTimes(0,1,1,1,1,65).count==0,"over-budget count refused");
     std::printf("\n%s: %d failures\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

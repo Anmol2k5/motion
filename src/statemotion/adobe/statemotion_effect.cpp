@@ -80,9 +80,11 @@ GlobalSetup(
     // source is a still and every parameter has a constant value. Advertise
     // this dependency during discovery/setup so cached static input cannot
     // suppress a subsequent animation frame. No deep-world/GPU flag is set.
-    static_assert(STATEMOTION_GLOBAL_OUTFLAGS == PF_OutFlag_NON_PARAM_VARY,
+    static_assert(STATEMOTION_GLOBAL_OUTFLAGS == (PF_OutFlag_NON_PARAM_VARY | PF_OutFlag_WIDE_TIME_INPUT),
                   "PiPL and Adobe SDK outflag mismatch");
-    out_data->out_flags = PF_OutFlag_NON_PARAM_VARY;
+    // WIDE_TIME_INPUT also invalidates neighboring render caches after a
+    // keyframed Manual Progress sample changes.
+    out_data->out_flags = PF_OutFlag_NON_PARAM_VARY | PF_OutFlag_WIDE_TIME_INPUT;
 
     return PF_Err_NONE;
 }
@@ -433,6 +435,39 @@ Render(
     frame.sampleCount=mblurEnabled?mblurSamples:1;
     frame.shutterSeconds=statemotion::host::shutterDurationSeconds(
         mblurEnabled,in_data->time_step,in_data->time_scale,mblurAngle);
+    // Manual Progress is the only keyframeable native parameter. Previously
+    // every shutter sample reused its current value, so keyframed motion had
+    // no shutter blur. Sample just this parameter, never the source footage
+    // (legacy layer checkout may omit upstream effects). Balance each
+    // successful checkout before any render, allocation or worker dispatch.
+    if(frame.progress.mode==statemotion::ids::ProgressMode::Manual && mblurEnabled){
+        const int samples=statemotion::frameSampleCount(frame.sampleCount,frame.shutterSeconds);
+        const auto times=statemotion::host::buildManualCheckoutTimes(
+            in_data->current_time,in_data->total_time,in_data->time_step,
+            in_data->time_scale,frame.shutterSeconds,samples);
+        for(int i=0;i<times.count;++i){
+            double value=manual;
+            if(i>0 && times.time[i]==times.time[i-1]){
+                frame.manualShutterProgress[i]=frame.manualShutterProgress[i-1];
+                continue;
+            }
+            if(times.time[i]!=times.current){
+                PF_ParamDef checked;
+                AEFX_CLR_STRUCT(checked);
+                err=PF_CHECKOUT_PARAM(in_data,smParamIndex(statemotion::ids::kTransitionManualProgress),
+                                      times.time[i],times.step,times.scale,&checked);
+                if(err!=PF_Err_NONE)return err;
+                const bool correctType=checked.param_type==PF_Param_FLOAT_SLIDER;
+                if(correctType)value=checked.u.fs_d.value;
+                err=PF_CHECKIN_PARAM(in_data,&checked);
+                if(err!=PF_Err_NONE)return err;
+                if(!correctType)return PF_Err_BAD_CALLBACK_PARAM;
+            }
+            if(!std::isfinite(value))return PF_Err_BAD_CALLBACK_PARAM;
+            frame.manualShutterProgress[i]=std::clamp(value,0.0,100.0)/100.0;
+        }
+        frame.manualShutterCount=times.count;
+    }
     frame.gradientCycleSpeed=strokeSpeed;
     auto &fxA=frame.effectsA;
     fxA.cropLeft=statemotion::native::percentToFraction(cropLA);
