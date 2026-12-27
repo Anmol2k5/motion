@@ -83,6 +83,17 @@ int main() {
     ManualCheckoutTimes sameTime; sameTime.count=3;sameTime.current=17;sameTime.time={17,17,17};
     check(manualCheckoutAvailable(sameTime,false,false),"same-time samples use existing parameter without callbacks");
     sameTime.count=65;check(!manualCheckoutAvailable(sameTime,true,true),"corrupt count rejected before callback scan");
+    const std::int64_t unsignedScale=4294967295LL;
+    auto highScale=buildProgressInput(1000000000L,2000000000L,unsignedScale,
+        statemotion::ids::ProgressMode::AToB,statemotion::ids::AlignmentMode::EntireClip,1.0,0.0,0.0);
+    check(std::abs(highScale.visibleElapsedSeconds-1000000000.0/4294967295.0)<1e-12&&
+          std::abs(highScale.visibleDurationSeconds-2000000000.0/4294967295.0)<1e-12,"unsigned SDK scale preserved for clip progress");
+    check(std::abs(shutterDurationSeconds(true,1000000000L,unsignedScale,180)-500000000.0/4294967295.0)<1e-12,"unsigned SDK scale preserved for shutter duration");
+    auto unsignedTimes=buildManualCheckoutTimes(1000000000L,2000000000L,1000000L,unsignedScale,.1,5);
+    check(unsignedTimes.count==5&&unsignedTimes.scale==UINT32_MAX&&unsignedTimes.current==1000000000L&&
+          unsignedTimes.time[0]<unsignedTimes.current&&unsignedTimes.time[4]>unsignedTimes.current,"unsigned max SDK scale checkout without wrap");
+    check(buildManualCheckoutTimes(1,2,1,4294967296LL,1,3).count==0,"scale beyond unsigned SDK range rejected");
+    check(fractional.scale==30*1024&&fractional.step==1024&&fractional.current==15*1024,"ordinary checkout refinement unchanged");
     std::printf("\n%s: %d failures\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
     return g_fail ? 1 : 0;
 }
