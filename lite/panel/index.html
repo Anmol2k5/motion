@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{background:#19191e;color:#efedf5;padding:14px;font:13px sans-serif;overflow:auto}
+h1{font-size:19px;margin:0 0 6px}p{color:#c2becd;line-height:18px;margin:8px 0}
+h2{font-size:11px;color:#baabff;margin:16px 0 6px}
+.row{display:flex;flex-direction:row}
+button{flex:1;margin:3px;padding:7px 2px;min-height:34px;background:#34333d;border:1px solid #474550;border-radius:5px;color:white;font-size:12px}
+button:hover{background:#4e485f}button.on{background:#6841b3;border-color:#bba1ff}
+#status{color:#dacaff;padding:8px;background:#282530;border-radius:5px}
+</style></head><body>
+<h1>StateMotion Lite</h1>
+<p>Select one normal-speed video clip. Click a preset to write Premiere keyframes.</p>
+<h2>DURATION</h2><div class="row"><button id="short">0.5 s</button><button id="medium" class="on">1 s</button><button id="long">2 s</button></div>
+<h2>SCALE · FROM CLIP START</h2>
+<div class="row"><button id="push">Zoom in</button><button id="pull">Zoom out</button></div>
+<div class="row"><button id="pop">Pop in</button><button id="pulse">Pulse</button></div>
+<h2>OPACITY</h2><div class="row"><button id="fade">Fade in</button><button id="out">Fade out at end</button></div>
+<p id="status">Ready · English Premiere Pro 26+</p>
+<p>Existing animation is protected. Undo twice after applying to remove keys and disable animation.</p>
+<script src="main.js"></script></body></html>

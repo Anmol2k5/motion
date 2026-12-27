@@ -1,0 +1,7 @@
+# StateMotion Lite 0.1.0
+Experimental Premiere Pro 26+ UXP panel for English UI. The panel creates real Scale and Opacity keyframes. It uses Premiere's built-in effects. No license helper, custom renderer or network connection required. Tested against a simulated host only.
+
+Extract the Lite ZIP and double-click the CCX with Creative Cloud Desktop installed. If the development package is rejected, add the unpacked panel/manifest.json in Adobe UXP Developer Tool and load it with Premiere open. Test on a disposable sequence with a single normal-speed video clip and uniform scale. Choose Zoom in and check Motion → Scale in Effect Controls. Two undo steps remove keys and disable animation. If an operation fails, inspect the undo history before trying again.
+
+## Separate full effect
+The Windows build kit bundles the matching panel and a build script for native source 2e17db7. Extract first. Run Build-Windows.cmd on a Windows x64 developer PC with Git, Node 24, Visual Studio 2022 C++ v143 and Windows SDK, plus the official After Effects Effect SDK. The script clones the repository, checks out the exact commit and opens the validated binary folder after a successful build. It does not install or overwrite files in Adobe folders. Follow the printed copy instructions. Load the included full-panel/manifest.json via UXP Developer Tool with Premiere 26.3+. The script and native effect require Windows verification. No precompiled AEX is included.
