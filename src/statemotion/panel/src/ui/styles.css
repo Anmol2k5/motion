@@ -352,3 +352,11 @@ button:focus, input:focus, select:focus, .sm-card:focus { outline: 2px solid var
 #sm-panel-diagnostics .sm-row { flex-wrap:wrap; gap:3px 8px; }
 #sm-panel-diagnostics .sm-row > span { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 #sm-panel-diagnostics .sm-list { padding:5px 0; }
+#sm-panel-manage { padding:0 10px 10px; min-width:0; }
+#sm-panel-manage h2 { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.6px; color:var(--sm-text-dim); }
+.sm-organize-actions { display:flex; flex-wrap:wrap; gap:4px; }
+.sm-organize-actions .sm-btn, .sm-managed-preset .sm-btn { width:auto; min-height:27px; padding:4px 8px; }
+.sm-managed-preset { gap:4px; padding:8px 0; }
+.sm-managed-count { display:block; margin:5px 0; color:var(--sm-text-dim); }
+#sm-panel-manage .sm-row { flex-wrap:wrap; gap:4px; }
+#sm-panel-manage .sm-row .sm-btn { width:auto; }
