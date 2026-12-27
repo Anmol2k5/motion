@@ -102,7 +102,7 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
   applyButton.addEventListener('click',()=>run(async()=>{
     refresh();const r=review,own=revision;
     if(!r||!adapter||reviewRevision!==own)throw Error('Review selected clips again');
-    if(override.checked&&reviewedCurveSignature!==JSON.stringify(options.getCurve?.())){invalidate();throw Error('Graph changed; review selected clips again')} 
+    if(override.checked&&reviewedCurveSignature!==JSON.stringify(options.getCurve?.())){invalidate();throw Error('Graph changed; review selected clips again')}
     status.textContent='Applying one reviewed Premiere undo transaction…';
     const result=await adapter.commit(r,()=>!disposed&&revision===own&&(!override.checked||reviewedCurveSignature===JSON.stringify(options.getCurve?.())));
     if(disposed||revision!==own)return;
