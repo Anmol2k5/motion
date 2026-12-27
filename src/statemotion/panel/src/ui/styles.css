@@ -346,3 +346,9 @@ button:focus, input:focus, select:focus, .sm-card:focus { outline: 2px solid var
 .sm-live-viewport .sm-live-image {background:transparent;margin:0;}
 .sm-live-controls {display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:4px 0;}
 .sm-live-controls .sm-select {width:auto;max-width:100%;}
+.sm-runtime-status { padding:0 10px; }
+.sm-runtime-status .sm-row { gap:8px; overflow-wrap:anywhere; }
+#sm-panel-diagnostics { min-width:0; max-width:100%; padding:0 8px 10px; overflow-wrap:anywhere; }
+#sm-panel-diagnostics .sm-row { flex-wrap:wrap; gap:3px 8px; }
+#sm-panel-diagnostics .sm-row > span { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+#sm-panel-diagnostics .sm-list { padding:5px 0; }

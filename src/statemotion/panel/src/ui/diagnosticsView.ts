@@ -9,6 +9,7 @@ import { el, clear } from './components.ts';
 import { buildDebugReport, EXPECTED_MATCH_NAME, type DiagnosticInput } from '../domain/diagnostics.ts';
 import { getProductVersion } from '../domain/productVersion.ts';
 import { SCHEMA_VERSION, BINDING_REVISION, PARAMETER_COUNT } from '../../../../../shared/generated/parameterBindings.ts';
+import {probeRuntimeCapabilities} from '../host/runtimeCapability.ts';
 import { Capability, VerifyState, capabilityLabel, type CapabilityMatrix } from '../domain/capability.ts';
 
 export class DiagnosticsView {
@@ -47,6 +48,15 @@ export class DiagnosticsView {
     env.append(row('Last error',input.lastErrorCode??'none'));
     container.append(env);
 
+    container.append(el('div', { class: 'sm-section-title', text: 'Runtime API availability' }));
+    const runtime=el('div',{class:'sm-runtime-status'},[el('p',{text:'Checking API availability…'})]);
+    container.append(runtime);
+    void probeRuntimeCapabilities().then(report=>{
+      if(runtime.isConnected===false)return;
+      clear(runtime);
+      runtime.append(row('Detected Premiere version',report.hostVersion),row('Premiere module',report.runtime),row('Active project',report.activeProject),row('Sequence selection API',report.sequenceSelection),row('Locked transactions API',report.lockedTransactions),row('Effect factory API',report.effectFactory),row('Composited frame API',report.compositedFrame),row('Keyframe time API',report.nativeKeyframeTime));
+      runtime.append(el('p',{class:'sm-hint',text:'Presence is not verification. Full panel currently targets Premiere 26.3 or later; writes and playback require real-host acceptance.'}));
+    });
     container.append(el('div', { class: 'sm-section-title', text: 'Capabilities' }));
     const capList = el('div', { class: 'sm-list' });
     const entries = Object.values(caps as CapabilityMatrix);
