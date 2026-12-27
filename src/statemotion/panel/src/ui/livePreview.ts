@@ -10,7 +10,23 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
  seek.disabled=true;
  const seekLabel=el('small',{text:'Timeline seek unavailable'});
  const seekRow=el('label',{class:'sm-timeline-seek', 'aria-label':'Sequence playhead'},[seekLabel,seek]);
- const live=el('div',{class:'sm-live'},[image,message,seekRow]);
+ const fit=el('button',{text:'Fit',type:'button','aria-label':'Fit sequence preview'});
+ const zoom=el('select',{'aria-label':'Sequence preview zoom',class:'sm-select'});
+ for(const [value,label] of [['fit','Fit'],['100','100%'],['150','150%'],['200','200%']])zoom.append(el('option',{value,text:label}));
+ zoom.value='fit';
+ const backdrop=el('select',{'aria-label':'Sequence preview background',class:'sm-select'});
+ for(const [value,label] of [['dark','Dark'],['gray','Gray'],['light','Light']])backdrop.append(el('option',{value,text:label}));
+ backdrop.value='dark';
+ const viewport=el('div',{class:'sm-live-viewport','data-backdrop':'dark'},[image]);
+ const resize=()=>{
+  const value=zoom.value;
+  image.style.width=value==='fit'?'100%':value+'%';
+  image.style.maxHeight=value==='fit'?'280px':'none';
+  image.style.maxWidth=value==='fit'?'100%':'none';
+ };
+ zoom.addEventListener('change',resize);fit.addEventListener('click',()=>{zoom.value='fit';resize();});
+ backdrop.addEventListener('change',()=>viewport.setAttribute('data-backdrop',backdrop.value));
+ const live=el('div',{class:'sm-live'},[el('div',{class:'sm-live-controls'},[fit,zoom,backdrop]),viewport,message,seekRow]);
  const panel=el('div',{class:'sm-monitor'},[toggle,sample,live]);
  live.style.display='none';
  let timer:ReturnType<typeof setTimeout>|undefined;
@@ -55,7 +71,7 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
     if(frame&&request===revision&&active){
      lastKey=frame.key;lastRead=Date.now();
      image.setAttribute('src',frame.url);
-     message.textContent=frame.sampleSeconds===undefined?'Composited sequence · sampled':'Composited sequence · sampled at '+frame.sampleSeconds.toFixed(2)+' s';
+     message.textContent=frame.sampleSeconds===undefined?'Composited sequence · sampled (not raw source)':'Composited sequence · sampled at '+frame.sampleSeconds.toFixed(2)+' s (not raw source)';
     }
    }
   }catch(error){
