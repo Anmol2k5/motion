@@ -1,0 +1,10 @@
+{
+  "kind": "actual-adobe-udt-package",
+  "sourceCommit": "REPLACE_WITH_FROZEN_GIT_COMMIT",
+  "sourceDirty": false,
+  "stageReceiptSha256": "REPLACE_WITH_EXACT_STAGE_RECEIPT_SHA256",
+  "ccxSha256": "REPLACE_WITH_ACTUAL_ADOBE_UDT_CCX_SHA256",
+  "addonSha256": "REPLACE_WITH_EXACT_PACKAGED_ADDON_SHA256",
+  "operator": "REPLACE_AFTER_ACTUAL_UDT_PACKAGE",
+  "evidence": "REPLACE_WITH_PRIVATE_UDT_VERSION_AND_PACKAGING_LOG_REFERENCE"
+}

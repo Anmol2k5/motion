@@ -2,7 +2,7 @@
 
 ## Development status
 
-**Development candidate, not customer certified.** This round adds an original Win32 setup front end and actual package/Ed25519 verification tooling. No release is published, no signing key is committed, and no customer's Premiere installation is changed. The setup executable must be compiled on Windows against the exact verified release directory. It is not the `downloads/windows-x64` local compiler launcher. That launcher requires a customer SDK/compiler and copies a development effect directly to MediaCore, so it is unsuitable for production distribution. The existing `.ccx` assembled by simply renaming a ZIP is likewise not UDT-certified. The release packager continues rejecting unverified panel payloads and hybrid addon packages.
+**Development candidate, not customer certified.** This round adds an original Win32 setup front end and actual package/Ed25519 verification tooling. No release is published, no signing key is committed, and no customer's Premiere installation is changed. The setup executable must be compiled on Windows against the exact verified release directory. It is not the `downloads/windows-x64` local compiler launcher. That launcher requires a customer SDK/compiler and copies a development effect directly to MediaCore, so it is unsuitable for production distribution. The existing `.ccx` assembled by simply renaming a ZIP is likewise not UDT-certified. The standard v5 gate remains unchanged. The explicit hybrid v6 release gate described below rejects missing, unreviewed, mismatched or unsigned-commercial addon artifacts.
 
 ### Actual customer setup workflow
 
@@ -35,6 +35,23 @@ Direct PowerShell repair/activation management for support (same independently v
 ```
 
 Always keep the verified installer, receipt and rollback evidence. `-WhatIf` is supported before writing. Native/activation actions need administrator authority, whereas panel installation must remain in the real user's ordinary session. Actual clean Windows install/repair/uninstall, signed CCX, setup signing, logs/GUI behavior and multi-component restoration require real installer tests. No in-place Adobe software upgrade is attempted.
+
+## Explicit Windows hybrid panel candidate (direct activation in panel)
+
+The standard v5 panel/CLI-activation fallback is unchanged. To package a real hybrid v6 panel, build the native addon with the official UXP Hybrid SDK and the **same** reviewed public release pins, static crypto library, source commit and dedicated HTTPS origin as the commercial native effect and activation utility. Preserve the addon build receipt and original unsigned `.uxpaddon` bytes. For a signed candidate, sign the exact addon copy and pass that signed file plus the independently trusted publisher thumbprint to `licensing/scripts/stage-hybrid-panel.mjs` (the staging tool verifies signature-only changes and actual Windows signer trust). Unsigned hybrid staging is only for explicitly marked host validation, not sale.
+
+Use Adobe UDT to package the staged v6 manifest and files, with no renaming of source ZIPs. Record actual operator packaging evidence bound to the exact output CCX, stage receipt and addon. The new `HYBRID-UDT-ATTESTATION-TEMPLATE.json` is a template, not evidence; fill all placeholders only after actual UDT succeeds. The packager independently validates the derived v6 manifest, exact stage/CCX inventory, x64 PE, SDK addon init export, actual imports, signing-only original lineage, actual signed addon publisher trust and shared native/activation/addon licensing identity. It checks operator evidence consistency, not the truth of an operator's statement.
+
+```powershell
+# Use the other required native, activation, installer and notice arguments
+# from WINDOWS-RELEASE.md; change only the panel path/evidence and add these.
+python tools/distribution/release.py assemble --channel host-validation `
+    --hybrid-panel --panel $ActualUdtHybridCcx --panel-evidence $StageReceipt `
+    --hybrid-addon-original $OriginalUnsignedAddon --hybrid-addon-evidence $AddonBuildReceipt `
+    --udt-evidence $ExactUdtOperatorAttestation <other required release arguments>
+```
+
+Promotion to `--channel commercial` still requires the signed addon, matching signed native/activation/installer, actual Authenticode verification with the independently trusted publisher, final end-user documents and the preexisting exact-artifact physical host acceptance gates. Real UDT packaging, actual Premiere host activation and all commercial gates remain unverified until evidence is generated. No broad network permissions or fallback origin is accepted. The offline reader verifies the exact package-bound public receipt; the Windows setup builder re-verifies the embedded hybrid PE publisher trust before producing the setup candidate.
 
 ## Update verification (local, no deployment)
 
@@ -69,5 +86,5 @@ The verifier rejects a stale catalog, mismatched key, signature, channel, target
 
 ## Test evidence
 
-- `python -B -m unittest discover -s tools/distribution -v`: **22 tests passed** in the cloud at local commits `19bca75`/`20d22c3` (re-run integrated commit). Includes genuine OpenSSL Ed25519 ephemeral-key signing/verification, wrong pin/key/signature tamper, expiry/replay-floor/channel checks, deterministic exact ZIP output, rejected overwrite/extraneous files and the full prior synthetic PE/CCX policy suite. No real customer artifacts were created using those fixtures.
+- `python -B -m unittest discover -s tools/distribution -v`: **23 tests passed** in the cloud at local checkpoint `db319ac` (re-run integrated commit). Includes explicit synthetic hybrid PE/CCX/UDT-binding and trust-identity regression; actual official SDK and UDT are separate prerequisites. Includes genuine OpenSSL Ed25519 ephemeral-key signing/verification, wrong pin/key/signature tamper, expiry/replay-floor/channel checks, deterministic exact ZIP output, rejected overwrite/extraneous files and the full prior synthetic PE/CCX policy suite. No real customer artifacts were created using those fixtures.
 - Genuine x64 Setup compile/run, PowerShell parse/execution, native activation binary, official UDT CCX and actual Windows host installation remain environment-dependent. Use the installed Windows toolchain, UXP SDK/UDT, publisher signing, production licensing prerequisites and exact candidate host receipts. No compiler launcher or simulated fixture is presented as a finished customer installer.
