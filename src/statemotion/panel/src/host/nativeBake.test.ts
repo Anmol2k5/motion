@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createNativeBakeAdapter} from './nativeBake.ts';
+import {curveFromSamples} from '../domain/advancedCurve.ts';
 import {TICKS_PER_SECOND} from '../domain/nativeBakePlan.ts';
 const frame=String(TICKS_PER_SECOND/30n),start=String(TICKS_PER_SECOND),end=String(TICKS_PER_SECOND*2n);
 const time=(ticks:string)=>({ticks,seconds:Number(ticks)/Number(TICKS_PER_SECOND)});
@@ -21,12 +22,12 @@ function fixture(){
   const item:any={getSpeed:async()=>1,isSpeedReversed:async()=>0,isAdjustmentLayer:async()=>false,getProjectItem:async()=>({isSequence:async()=>false}),
     getInPoint:async()=>time(start),getOutPoint:async()=>time(end),getStartTime:async()=>time('0'),getEndTime:async()=>time(start),
     getComponentChain:async()=>chain,getName:async()=> 'Fixture'};
-  let selected=[item],transactions=0,lock=false;
-  const seq={guid:'seq',getTimebase:async()=>frame,getSelection:async()=>({getTrackItems:async()=>selected})};
+  let selected=[item],transactions=0,lock=false,playhead='0',afterCommit=()=>{};
+  const seq={guid:'seq',getTimebase:async()=>frame,getPlayerPosition:async()=>time(playhead),getSelection:async()=>({getTrackItems:async()=>selected})};
   const project={guid:'project',getActiveSequence:async()=>seq,lockedAccess:(callback:()=>void)=>{lock=true;try{callback()}finally{lock=false}},
-    executeTransaction:(callback:(group:any)=>void)=>{assert.equal(lock,true);const actions:Action[]=[];callback({addAction:(a:Action)=>{actions.push(a);return true}});transactions++;actions.forEach(a=>a());return true}};
+    executeTransaction:(callback:(group:any)=>void)=>{assert.equal(lock,true);const actions:Action[]=[];callback({addAction:(a:Action)=>{actions.push(a);return true}});transactions++;actions.forEach(a=>a());afterCommit();return true}};
   const runtime:any={Project:{getActiveProject:async()=>project},TickTime:{createWithTicks:time},PointF:class{constructor(public x:number,public y:number){}},Keyframe:{INTERPOLATION_MODE_LINEAR:0},ClipProjectItem:{cast:(x:any)=>x}};
-  return {p,item,component,components,chain,adapter:createNativeBakeAdapter(runtime)!,setSelected:(v:any[])=>{selected=v},transactions:()=>transactions};
+  return {p,item,component,components,chain,adapter:createNativeBakeAdapter(runtime)!,setSelected:(v:any[])=>{selected=v},transactions:()=>transactions,setPlayhead:(t:string)=>{playhead=t},setAfterCommit:(cb:()=>void)=>{afterCommit=cb}};
 }
 const request:any={preset:{name:'Scale',parameters:{'transform.scaleX.b':1.2,'transform.scaleY.b':1.2}},properties:['Scale'],sampling:{density:'every-frame'}};
 {
@@ -70,3 +71,62 @@ const request:any={preset:{name:'Scale',parameters:{'transform.scaleX.b':1.2,'tr
  await assert.rejects(f.adapter.restore(result.receipt,['Scale']),/not verified/);assert.equal(f.transactions(),1);
 }
 console.log('PASS native bake host contract fixture: reviewed single locked transaction, verified values/times/interpolation, stale/duplicate/cancel/existing/nested/double-render refusal');
+
+const pairRequest={property:'Scale' as const,curve:curveFromSamples([0,2],'speed')};
+const source=(frameIndex:number)=>String(BigInt(start)+BigInt(frame)*BigInt(frameIndex));
+const timeline=(frameIndex:number)=>String(BigInt(frame)*BigInt(frameIndex));
+function animated(){
+  const f=fixture();
+  f.p.varying=true;f.setPlayhead(timeline(10));
+  for(const [at,value,mode] of [[0,60,2],[5,100,0],[15,200,0],[25,140,1]]){
+    const key=f.p.createKeyframe(value);key.position=time(source(at));key.mode=mode;f.p.keys.set(key.position.ticks,key);
+  }
+  // Any attempt to remove/rewrite endpoints or enable animation is a failure.
+  f.p.createRemoveKeyframeAction=()=>{throw Error('Unexpected removal')};
+  f.p.createSetTimeVaryingAction=()=>{throw Error('Unexpected time flag rewrite')};
+  f.p.createSetValueAction=()=>{throw Error('Unexpected value rewrite')};
+  return f;
+}
+function keyPayload(f:ReturnType<typeof animated>,ticks:string){const k=f.p.keys.get(ticks);return {value:k.value.value,mode:k.mode}}
+{
+ const f=animated(),original=[...f.p.keys.keys()].map(t=>[t,keyPayload(f,t)] as const);
+ const review=await f.adapter.reviewPair(pairRequest);
+ assert.equal(review.originalCount,4);assert.equal(review.keys.length,9);assert.equal(review.left.ticks,source(5));assert.equal(review.right.ticks,source(15));assert.equal(f.transactions(),0);
+ const result=await f.adapter.commitPair(review);assert.deepEqual(result,{verified:true,count:9,originalCount:4});assert.equal(f.transactions(),1);
+ assert.equal(f.p.keys.size,13);
+ for(const [ticks,payload] of original)assert.deepEqual(keyPayload(f,ticks),payload);
+ assert.ok(Math.abs(f.p.keys.get(source(10)).value.value-125)<1e-7);
+ await assert.rejects(f.adapter.commitPair(review),/Review/);
+}
+{
+ const f=animated(),r=await f.adapter.reviewPair(pairRequest);f.p.keys.get(source(5)).value.value=90;
+ await assert.rejects(f.adapter.commitPair(r),/changed/);assert.equal(f.transactions(),0);
+}
+{
+ const f=animated(),r=await f.adapter.reviewPair(pairRequest);f.p.keys.get(source(25)).mode=0;
+ await assert.rejects(f.adapter.commitPair(r),/changed/);assert.equal(f.transactions(),0);
+}
+{
+ const f=animated(),r=await f.adapter.reviewPair(pairRequest);f.setPlayhead(timeline(2));
+ await assert.rejects(f.adapter.commitPair(r),/Linear/);assert.equal(f.transactions(),0);
+}
+{
+ const f=animated(),r=await f.adapter.reviewPair(pairRequest);let check=0;
+ await assert.rejects(f.adapter.commitPair(r,()=>++check<4),/canceled/);assert.equal(f.transactions(),0);
+}
+{
+ const f=animated(),r=await f.adapter.reviewPair(pairRequest);f.setSelected([{...f.item}]);
+ await assert.rejects(f.adapter.commitPair(r),/selection changed/);assert.equal(f.transactions(),0);
+}
+{
+ const f=animated();f.setAfterCommit(()=>{f.p.keys.get(source(25)).mode=0});
+ const r=await f.adapter.reviewPair(pairRequest);
+ await assert.rejects(f.adapter.commitPair(r),/original keyframe.*Undo/i);assert.equal(f.transactions(),1);
+}
+{
+ const f=animated();f.setPlayhead(timeline(5));
+ await assert.rejects(f.adapter.reviewPair(pairRequest),/strictly between/);assert.equal(f.transactions(),0);
+ f.setPlayhead(timeline(10));f.item.getSpeed=async()=>1.5;
+ await assert.rejects(f.adapter.reviewPair(pairRequest),/retimed/);assert.equal(f.transactions(),0);
+}
+console.log('PASS adjacent-pair fixture: one insert-only transaction, unchanged original keys/modes, stale and canceled reviews refused, readback failure requests Undo');

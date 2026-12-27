@@ -2,6 +2,8 @@
 // No writes during preview, no existing-key overwrite, no effect removal.
 // The release gate still requires an actual Premiere host round trip.
 import type {premierepro} from '@adobe/premierepro';
+import type {CurveDocument} from '../domain/advancedCurve.ts';
+import {planAdjacentPair,type PairProperty,type OriginalPairKey} from '../domain/adjacentPair.ts';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
 import {bakeCompatibility,planNativeBake,parseRange,sameBakeValue,MAX_BAKE_KEYS,type BakeRange,type BakeProperty,type BakeValue,type BakeSampling,type BakePropertyPlan,type PlannedKey} from '../domain/nativeBakePlan.ts';
 type Runtime=Pick<premierepro,'Project'|'TickTime'|'PointF'|'Keyframe'|'ClipProjectItem'>;
@@ -26,6 +28,9 @@ export interface BakeReview {
   readonly explanation:string;
 }
 export interface BakeReceipt {readonly label:string;readonly properties:readonly BakeProperty[];readonly clips:number}
+export interface PairBakeRequest { property:PairProperty;curve:CurveDocument }
+export interface PairBakeReview {readonly clipName:string;readonly property:PairProperty;readonly left:OriginalPairKey;readonly right:OriginalPairKey;readonly originalCount:number;readonly keys:readonly PlannedKey[]}
+interface PairRecord {project:Project;sequence:Sequence;item:VideoItem;name:string;chain:Chain;components:Component[];component:Component;index:number;param:Parameter;range:BakeRange;start:string;end:string;request:PairBakeRequest;plan:ReturnType<typeof planAdjacentPair>;used:boolean}
 interface Job {param:Parameter;component:Component;index:number;base:BakeValue;plan:BakePropertyPlan;prepared?:Keyframe[];observed?:Map<string,BakeValue>}
 interface Clip {item:VideoItem;name:string;range:BakeRange;start:string;end:string;chain:Chain;components:Component[];jobs:Job[]}
 interface ReviewRecord {project:Project;sequence:Sequence;request:NativeBakeRequest;clips:Clip[];used:boolean}
@@ -55,6 +60,7 @@ export function createNativeBakeAdapter(runtime?:Runtime){
   const host=runtime??(globalThis as {require?:(name:string)=>unknown}).require?.('premierepro') as Runtime|undefined;
   if(!host?.Project?.getActiveProject||!host.TickTime?.createWithTicks||!host.PointF||!host.ClipProjectItem?.cast||!Number.isInteger(host.Keyframe?.INTERPOLATION_MODE_LINEAR))return undefined;
   const reviews=new WeakMap<BakeReview,ReviewRecord>();
+  const pairReviews=new WeakMap<PairBakeReview,PairRecord>();
   const receipts=new WeakMap<BakeReceipt,ReviewRecord>();let latest:BakeReceipt|undefined;
   let busy=false;
   async function snapshot(request:NativeBakeRequest):Promise<ReviewRecord>{
@@ -148,7 +154,128 @@ export function createNativeBakeAdapter(runtime?:Runtime){
       }
     }
   }
+  async function readOriginalKeys(param:Parameter,property:PairProperty):Promise<OriginalPairKey[]>{
+    const times=param.getKeyframeListAsTickTimes();
+    check(times.length>=2&&times.length<=4000,'Select an animated property with a bounded original keyframe list');
+    const keys:OriginalPairKey[]=[];
+    for(const time of times){
+      const key=param.getKeyframePtr(time);
+      check(key&&key.position.ticks===time.ticks,'Original key identity could not be verified');
+      const value=rawValue(key.value,property);check(typeof value==='number','Scalar keyframe required');
+      const interpolation=await key.getTemporalInterpolationMode();
+      check(Number.isInteger(interpolation),'Original key interpolation unavailable');
+      keys.push({ticks:time.ticks,value,interpolation});
+    }
+    return keys.sort((a,b)=>BigInt(a.ticks)<BigInt(b.ticks)?-1:BigInt(a.ticks)>BigInt(b.ticks)?1:0);
+  }
+  async function pairSnapshot(request:PairBakeRequest):Promise<PairRecord>{
+    check(['Scale','Rotation','Opacity'].includes(request.property),'Spatial or unknown properties cannot be eased in this workflow');
+    const p=await host!.Project.getActiveProject(),seq=await p?.getActiveSequence();
+    check(p&&seq&&typeof p.lockedAccess==='function'&&typeof p.executeTransaction==='function'&&typeof seq.getPlayerPosition==='function','Open a supported Premiere timeline with playhead access');
+    guid(p);guid(seq);
+    const selected=await (await seq.getSelection()).getTrackItems();
+    check(selected.length===1&&isVideo(selected[0]),'Select exactly one ordinary video clip');
+    const item=selected[0];
+    check(Number(await item.getSpeed())===1&&!Number(await item.isSpeedReversed())&&!await item.isAdjustmentLayer(),'Use a forward 100% speed video clip; retimed and adjustment clips are not supported');
+    const media=host!.ClipProjectItem.cast(await item.getProjectItem());
+    check(media&&typeof media.isSequence==='function'&&!await media.isSequence(),'Nested sequences and unidentified media are not supported');
+    const range={inTicks:(await item.getInPoint()).ticks,outTicks:(await item.getOutPoint()).ticks,frameTicks:await seq.getTimebase()};
+    const start=(await item.getStartTime()).ticks,end=(await item.getEndTime()).ticks;
+    parseRange(range);
+    check(BigInt(end)-BigInt(start)===BigInt(range.outTicks)-BigInt(range.inTicks),'Source and sequence clip ranges differ');
+    const play=BigInt((await seq.getPlayerPosition()).ticks);
+    check(play>=BigInt(start)&&play<BigInt(end),'Move playhead inside the selected clip');
+    const playheadTicks=String(BigInt(range.inTicks)+play-BigInt(start));
+    const chain=await item.getComponentChain(),components=Array.from({length:chain.getComponentCount()},(_,i)=>chain.getComponentAtIndex(i));
+    let found:{component:Component;index:number;param:Parameter}|undefined;
+    for(const component of components){
+      const match=await component.getMatchName(),display=await component.getDisplayName();
+      check(match!==NATIVE_MATCH,'Select a clip without StateMotion effect instances to avoid double-animation ambiguity');
+      const kind=allowedComponent(match,display);
+      if(kind!==(request.property==='Opacity'?'Opacity':'Motion'))continue;
+      for(let index=0;index<component.getParamCount();index++){
+        const param=component.getParam(index);
+        if(param.displayName!==request.property)continue;
+        check(!found,'Ambiguous native '+request.property+' property');found={component,index,param};
+      }
+    }
+    check(found&&await found.param.areKeyframesSupported()&&found.param.isTimeVarying(),'Choose an existing animated English Premiere '+request.property+' property');
+    const original=await readOriginalKeys(found.param,request.property);
+    const plan=planAdjacentPair({...range,property:request.property,curve:request.curve,original,playheadTicks,linearMode:host!.Keyframe.INTERPOLATION_MODE_LINEAR});
+    for(const endpoint of [plan.left,plan.right]){
+      const value=rawValue(await found.param.getValueAtTime(host!.TickTime.createWithTicks(endpoint.ticks)),request.property);
+      check(typeof value==='number'&&sameBakeValue(value,endpoint.value),'Original endpoint readback disagrees with the keyframe payload');
+    }
+    return {project:p,sequence:seq,item,name:await item.getName(),chain,components,...found,range,start,end,request,plan,used:false};
+  }
+  async function confirmPairFresh(record:PairRecord){
+    const fresh=await pairSnapshot(record.request);
+    check(guid(fresh.project)===guid(record.project)&&guid(fresh.sequence)===guid(record.sequence)&&fresh.item===record.item,'Pair selection changed; review again');
+    check(fresh.start===record.start&&fresh.end===record.end&&JSON.stringify(fresh.range)===JSON.stringify(record.range),'Clip timing changed; review again');
+    check(fresh.components.length===record.components.length&&fresh.components.every((c,i)=>c===record.components[i])&&fresh.param===record.param&&fresh.component===record.component&&fresh.index===record.index,'Effect or property identity changed; review again');
+    check(JSON.stringify(fresh.plan)===JSON.stringify(record.plan),'Adjacent keys, playhead pair or original interpolation changed; review again');
+    return fresh;
+  }
+  function fencePair(record:PairRecord){
+    check(record.chain.getComponentCount()===record.components.length&&record.components.every((c,i)=>record.chain.getComponentAtIndex(i)===c)&&record.component.getParam(record.index)===record.param&&record.param.isTimeVarying(),'Pair binding changed inside project lock');
+    const ticks=record.param.getKeyframeListAsTickTimes().map(t=>t.ticks);
+    check(ticks.length===record.plan.original.length&&record.plan.original.every(k=>ticks.includes(k.ticks)),'Original keyframe list changed inside project lock');
+    for(const original of record.plan.original){
+      const live=record.param.getKeyframePtr(host!.TickTime.createWithTicks(original.ticks));
+      check(live.position.ticks===original.ticks&&rawValue(live.value,record.request.property)===original.value,'Original keyframe value changed inside project lock');
+    }
+  }
+  async function verifyPair(record:PairRecord){
+    const actual=await readOriginalKeys(record.param,record.request.property),original=record.plan.original,inserted=record.plan.keys;
+    check(actual.length===original.length+inserted.length,'Result keyframe count differs from the reviewed pair');
+    const byTime=new Map(actual.map(k=>[k.ticks,k]));
+    for(const k of original)check(JSON.stringify(byTime.get(k.ticks))===JSON.stringify(k),'An original keyframe payload or interpolation changed');
+    for(const k of inserted){
+      const observed=byTime.get(k.timeTicks);
+      check(typeof k.value==='number'&&observed?.interpolation===host!.Keyframe.INTERPOLATION_MODE_LINEAR&&sameBakeValue(observed.value,k.value),'Inserted pair key was not verified');
+      const value=rawValue(await record.param.getValueAtTime(host!.TickTime.createWithTicks(k.timeTicks)),record.request.property);
+      check(sameBakeValue(value,k.value),'Inserted pair value readback was not verified');
+    }
+  }
   return {
+    async reviewPair(request:PairBakeRequest):Promise<PairBakeReview>{
+      check(!busy,'A native bake is already active');
+      const record=await pairSnapshot(clone(request));
+      const review:PairBakeReview={clipName:record.name,property:request.property,left:clone(record.plan.left),right:clone(record.plan.right),originalCount:record.plan.original.length,keys:clone(record.plan.keys)};
+      pairReviews.set(review,record);return review;
+    },
+    async commitPair(review:PairBakeReview,stillCurrent:()=>boolean=()=>true){
+      const record=pairReviews.get(review);check(record&&!record.used,'Review the adjacent pair again');check(!busy,'A native bake is already active');record.used=true;busy=true;
+      let attempted=false;
+      try{
+        check(stillCurrent(),'Pair easing canceled');
+        await confirmPairFresh(record);
+        const prepared:Keyframe[]=[];
+        for(const k of record.plan.keys){
+          check(stillCurrent(),'Pair easing canceled');check(typeof k.value==='number','Invalid scalar sample');
+          const key=record.param.createKeyframe(k.value);key.position=host!.TickTime.createWithTicks(k.timeTicks);
+          check(key.position.ticks===k.timeTicks&&await key.setTemporalInterpolationMode(host!.Keyframe.INTERPOLATION_MODE_LINEAR),'Host rejected detached pair keyframe');
+          prepared.push(key);
+        }
+        const fresh=await confirmPairFresh(record);check(stillCurrent(),'Pair easing canceled');
+        let entered=false,committed=false;
+        fresh.project.lockedAccess(()=>{
+          check(!entered,'Repeated project lock callback');entered=true;check(stillCurrent(),'Pair easing canceled');
+          fencePair(fresh);attempted=true;
+          // Only additions strictly between the two existing keys. No
+          // endpoint rewrite, interpolation change, removal or time flag.
+          committed=fresh.project.executeTransaction(group=>{
+            for(const key of prepared)check(group.addAction(record.param.createAddKeyframeAction(key))!==false,'Cannot add interior pair keyframe');
+          },'StateMotion ease reviewed adjacent pair');
+        });
+        check(entered&&committed,'Premiere refused adjacent pair transaction');
+        await verifyPair(record);
+        return {verified:true as const,count:prepared.length,originalCount:record.plan.original.length};
+      }catch(e){
+        if(attempted)throw Error((e instanceof Error?e.message:String(e))+'. Inspect Effect Controls and Undo the reviewed pair transaction if applied; do not retry blindly.');
+        throw e;
+      }finally{busy=false}
+    },
     latestReceipt:()=>latest,
     async review(request:NativeBakeRequest):Promise<BakeReview>{
       if(busy)throw Error('A native bake is already active');

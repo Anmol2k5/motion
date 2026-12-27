@@ -1,8 +1,9 @@
 import {el,clear,svgFromString} from './components.ts';
+import type {PairProperty} from '../domain/adjacentPair.ts';
 import type {CurveDocument} from '../domain/advancedCurve.ts';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
 import {bakeCompatibility,type BakeProperty,type BakeValue,type PropertyTiming} from '../domain/nativeBakePlan.ts';
-import {createNativeBakeAdapter,type NativeBakeAdapter,type BakeReview,type BakeReceipt} from '../host/nativeBake.ts';
+import {createNativeBakeAdapter,type NativeBakeAdapter,type BakeReview,type BakeReceipt,type PairBakeReview} from '../host/nativeBake.ts';
 export interface NativeBakeOptions {
   getCurve?:()=>CurveDocument;
   getPreset?:()=>StateMotionPreset|undefined;
@@ -29,8 +30,19 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
   const reviewButton=el('button',{class:'sm-btn secondary',type:'button',text:'Review keyframes','data-action':'native-bake-review'});
   const applyButton=el('button',{class:'sm-btn',type:'button',text:'Apply reviewed keyframes','data-action':'native-bake-apply'});
   const cancelButton=el('button',{class:'sm-btn secondary',type:'button',text:'Clear review','data-action':'native-bake-cancel'});
+  const pairArea=el('section',{class:'sm-pair-easing','aria-label':'Ease existing keyframe pair'});
+  const pairProperty=el('select',{class:'sm-input','aria-label':'Animated scalar property'});
+  for(const prop of ['Scale','Rotation','Opacity'])pairProperty.append(el('option',{value:prop,text:prop}));
+  pairProperty.value='Scale';
+  const pairReviewButton=el('button',{class:'sm-btn secondary',type:'button',text:'Review adjacent pair','data-action':'native-pair-review'});
+  const pairApplyButton=el('button',{class:'sm-btn',type:'button',text:'Ease reviewed pair','data-action':'native-pair-apply'});
+  const pairClearButton=el('button',{class:'sm-btn secondary',type:'button',text:'Clear pair review','data-action':'native-pair-clear'});
+  const pairStatus=el('p',{class:'sm-operation-status',role:'status','aria-live':'polite'});
+  const pairDetail=el('div',{class:'sm-pair-preview'});
+  let pairReview:PairBakeReview|undefined,pairVersion=0,pairReviewedVersion=-1,pairGraphSignature='';
+  pairArea.append(el('h3',{text:'Ease existing keys'}),el('p',{class:'sm-small',text:'Select one normal video clip. Put the playhead strictly between two adjacent Linear keys on Scale, Rotation or Opacity. The current Curves graph inserts only interior scalar keys. Original endpoints, spatial paths and all other original keys are protected. Premiere Undo reverts one transaction.'}),pairProperty,el('div',{class:'sm-actionbar'},[pairReviewButton,pairApplyButton,pairClearButton]),pairStatus,pairDetail);
   root.append(help,source,props,el('div',{class:'sm-actionbar'},[sampling,el('label',{},[override,'Use current graph']),duration]),
-    el('div',{class:'sm-actionbar'},[reviewButton,applyButton,cancelButton]),status,detail,restoreArea);
+    el('div',{class:'sm-actionbar'},[reviewButton,applyButton,cancelButton]),status,detail,restoreArea,pairArea);
   container.append(root);
   function updateControls(){
     const locked=busy||disposed;
@@ -39,8 +51,12 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
     cancelButton.disabled=disposed;
     sampling.disabled=locked;override.disabled=locked||!options.getCurve;duration.disabled=locked;
     for(const control of props.querySelectorAll('input,select'))(control as HTMLInputElement).disabled=locked;
+    pairProperty.disabled=locked;pairReviewButton.disabled=locked||!options.getCurve||!adapter?.reviewPair;
+    pairApplyButton.disabled=locked||!pairReview||pairReviewedVersion!==pairVersion||!adapter?.commitPair;
+    pairClearButton.disabled=disposed;
   }
-  function invalidate(){revision++;reviewedCurveSignature='';review=undefined;reviewRevision=-1;clear(detail);updateControls()}
+  function invalidatePair(){pairVersion++;pairReview=undefined;pairReviewedVersion=-1;pairGraphSignature='';clear(pairDetail);updateControls()}
+  function invalidate(){invalidatePair();revision++;reviewedCurveSignature='';review=undefined;reviewRevision=-1;clear(detail);updateControls()}
   function refresh(){
     if(disposed)return;
     let next:StateMotionPreset|undefined;try{next=options.getPreset?.()}catch{/* unavailable */}
@@ -81,9 +97,9 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
       }
     }
   }
-  async function run(operation:()=>Promise<void>){
+  async function run(operation:()=>Promise<void>,destination=status){
     if(busy||disposed)return;busy=true;updateControls();
-    try{await operation()}catch(e){if(!disposed)status.textContent=e instanceof Error?e.message:String(e)}
+    try{await operation()}catch(e){if(!disposed)destination.textContent=e instanceof Error?e.message:String(e)}
     finally{busy=false;updateControls()}
   }
   reviewButton.addEventListener('click',()=>run(async()=>{
@@ -130,10 +146,34 @@ export function mountNativeBakePanel(container:HTMLElement,options:NativeBakeOpt
     }));
     restoreArea.append(confirm,apply);
   }
+  pairProperty.addEventListener('change',()=>{invalidatePair();pairStatus.textContent='Review the adjacent pair for '+pairProperty.value+'.'});
+  pairClearButton.addEventListener('click',()=>{invalidatePair();pairStatus.textContent='Pair review cleared; inspect Effect Controls if a transaction was already dispatched.'});
+  pairReviewButton.addEventListener('click',()=>run(async()=>{
+    invalidate();const own=pairVersion,curve=options.getCurve?.();
+    if(!curve||!adapter?.reviewPair)throw Error('Current graph and native Premiere keyframe access are required');
+    pairStatus.textContent='Reading original scalar keys around the playhead…';
+    const result=await adapter.reviewPair({property:pairProperty.value as PairProperty,curve});
+    if(disposed||own!==pairVersion)return;
+    pairReview=result;pairReviewedVersion=own;pairGraphSignature=JSON.stringify(curve);
+    pairDetail.append(el('h4',{text:result.clipName+' · '+result.property}),el('p',{class:'sm-small',text:'Original endpoints '+result.left.value+' → '+result.right.value+'; '+result.originalCount+' original keys remain untouched. Add '+result.keys.length+' interior frame keys.'}));
+    const first=BigInt(result.left.ticks),last=BigInt(result.right.ticks);
+    const marks=result.keys.map(k=>`<circle cx="${10+300*Number(BigInt(k.timeTicks)-first)/Number(last-first)}" cy="12" r="2.7" fill="#b179ee"/>`).join('');
+    pairDetail.append(svgFromString(`<svg width="100%" height="24" viewBox="0 0 320 24"><line x1="10" y1="12" x2="310" y2="12" stroke="#565064"/><circle cx="10" cy="12" r="4" fill="#fff"/><circle cx="310" cy="12" r="4" fill="#fff"/>${marks}</svg>`));
+    pairStatus.textContent='Verify the endpoints and added-key count, then apply.';
+  },pairStatus));
+  pairApplyButton.addEventListener('click',()=>run(async()=>{
+    const r=pairReview,own=pairVersion;
+    if(!r||!adapter?.commitPair||pairReviewedVersion!==own)throw Error('Review the adjacent pair again');
+    if(pairGraphSignature!==JSON.stringify(options.getCurve?.())){invalidatePair();throw Error('Graph changed; review the pair again')}
+    pairStatus.textContent='Adding reviewed interior keys in one Premiere transaction…';
+    const result=await adapter.commitPair(r,()=>!disposed&&own===pairVersion&&pairGraphSignature===JSON.stringify(options.getCurve?.()));
+    if(disposed||own!==pairVersion)return;
+    invalidatePair();pairStatus.textContent='Verified '+result.count+' new interior keys and '+result.originalCount+' unchanged original keys. Preview actual footage; Premiere Undo restores the pair.';
+  },pairStatus));
   // Invalidates a preflight or pending detached-key preparation. This is not
   // an Undo button: an already committed host action cannot be silently undone.
   cancelButton.addEventListener('click',()=>{invalidate();status.textContent='Review cleared. If a host write was already dispatched, inspect Effect Controls.'});
   for(const control of [sampling,override,duration])control.addEventListener('change',invalidate);
   refresh();renderRestore();
-  return {refresh,dispose(){disposed=true;revision++;review=undefined;receipt=undefined;root.remove()}};
+  return {refresh,dispose(){disposed=true;revision++;pairVersion++;pairReview=undefined;review=undefined;receipt=undefined;root.remove()}};
 }
