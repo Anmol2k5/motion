@@ -36,7 +36,7 @@ inline std::optional<PanelRequest> parsePanelRequest(std::string_view request) {
         if(!deviceIdValid(p.device))return std::nullopt;
         if(p.action=="install"&&!panelLeaseWire(p.lease))return std::nullopt;
         if(p.action=="inspect"&&!p.lease.empty()&&!panelLeaseWire(p.lease))return std::nullopt;
-        if(p.action=="clear"&&!p.lease.empty())return std::nullopt;
+        if(p.action=="clear"&&!panelLeaseWire(p.lease))return std::nullopt;
     } else return std::nullopt;
     return p;
 }
@@ -81,6 +81,14 @@ inline std::string panelCommand(const fs::path& store,const std::vector<Key>& pi
                 ((p->lease.empty()||p->lease==state.lease)?"true":"false")+"}";
         }
         if(p->action=="clear") {
+            // An activation can have been replaced by the CLI or another host
+            // since the panel retained its grant. Never clear a different
+            // installation entitlement on behalf of a stale cached grant.
+            if(!state.lease.empty()&&state.lease!=p->lease) {
+                const auto expected=verifyLease(p->lease,state.deviceId,pins,now,now);
+                if(!current||!expected||current.claims.activationId!=expected.claims.activationId)
+                    return panelError("Conflict");
+            }
             state.lease.clear();
             if(!state.activationToken.empty())OPENSSL_cleanse(state.activationToken.data(),state.activationToken.size());
             state.activationToken.clear();

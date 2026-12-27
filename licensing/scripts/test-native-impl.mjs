@@ -78,7 +78,7 @@ try {
   assert.equal(await nativePort.deviceId(),panelDevice);
   assert.deepEqual(await nativePort.inspect(panelDevice),{status:'inactive'});
   assert.equal(JSON.parse(call('SM-PANEL1\n../../escape\n\n\n')).code,'Input');
-  assert.equal(JSON.parse(call('SM-PANEL1\nclear\n'+'b'.repeat(64)+'\n\n')).code,'Conflict');
+  assert.equal(JSON.parse(call('SM-PANEL1\nclear\n'+'b'.repeat(64)+'\n'+fixtures['paid.txt']+'\n')).code,'Conflict');
   const panelLease=signer.issue({...claims,deviceId:panelDevice});
   await nativePort.installLease(panelDevice,panelLease);
   assert.equal(run(bridgeCli,[nativeBridgeDir,'render-gate']),'licensed');
@@ -86,7 +86,11 @@ try {
   assert.equal((await nativePort.inspect(panelDevice,fixtures['paid.txt'])).matchesLease,false);
   await assert.rejects(()=>nativePort.installLease(panelDevice,fixtures['paid.txt']));
   assert.equal(run(bridgeCli,[nativeBridgeDir,'render-gate']),'licensed');
-  await nativePort.clearLease(panelDevice);
+  const otherLease=signer.issue({...claims,deviceId:panelDevice,activationId:randomUUID()});
+  await assert.rejects(()=>nativePort.clearLease(panelDevice,otherLease));
+  assert.equal(run(bridgeCli,[nativeBridgeDir,'render-gate']),'licensed');
+  await nativePort.clearLease(panelDevice,panelLease);
+  await nativePort.clearLease(panelDevice,panelLease); // idempotent after local release
   assert.equal(run(bridgeCli,[nativeBridgeDir,'render-gate']),'watermark');
   console.log('Actual C++ panel bridge protocol, signed lease import, rejection, shared render-gate and clear passed.');
   console.log(run(nativeTest,[tmp]));

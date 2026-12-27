@@ -28,6 +28,7 @@ try{
  const endpoint=await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>reject(new Error('Chromium startup timeout')),15000);let stderr='';
    chrome.once('error',error=>{clearTimeout(timer);reject(error);});
+   chrome.once('exit',code=>{clearTimeout(timer);reject(new Error('Chromium exited before startup (code '+code+')'));});
    chrome.stderr.on('data',chunk=>{stderr+=chunk;const found=stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(found){clearTimeout(timer);resolve(found[1]);}});
  });
  socket=new WebSocket(endpoint);await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});

@@ -35,19 +35,32 @@ export function hybridManifest(base,origin){
   return {...base,manifestVersion:6,addon:{name:addon},
     requiredPermissions:{...base.requiredPermissions,enableAddon:true,network:{domains:[origin]}}};
 }
-export function stage(addonDirectory,outputDirectory){
+export function stage(addonDirectory,outputDirectory,{signedAddonPath,publisherThumbprint}={}){
+  if(Boolean(signedAddonPath)!==Boolean(publisherThumbprint))throw new Error("Supply both a signed addon copy and externally trusted publisher thumbprint, or neither for host validation");
   const pre=hybridPreflight();
   if(!pre.ready)throw new Error(pre.errors.join('\n'));
   const commit=source();
   addonDirectory=resolve(addonDirectory);outputDirectory=resolve(outputDirectory);
   if(existsSync(outputDirectory))throw new Error('Refusing to overwrite staging directory');
   const receipt=JSON.parse(readFileSync(join(addonDirectory,'receipt.json'),'utf8'));
-  const image=readFileSync(join(addonDirectory,addon));
+  const originalAddonPath=join(addonDirectory,addon);
+  const original=readFileSync(originalAddonPath);
+  let image=original;
   if(receipt.schema!==1||receipt.kind!=='stateMotion-uxp-license-addon'||receipt.licenseProfile!=='commercial'||
      receipt.target!=='windows-x64'||receipt.name!==addon||receipt.sourceCommit!==commit||receipt.sourceDirty!==false||
-     receipt.sha256!==hash(image)||receipt.apiBase!==pre.apiBase||receipt.publicKeyPinSha256!==shaFile(pre.pinPath)||
+     receipt.sha256!==hash(original)||receipt.apiBase!==pre.apiBase||receipt.publicKeyPinSha256!==shaFile(pre.pinPath)||
      receipt.cryptoLibSha256!==shaFile(pre.cryptoLib)||receipt.hostCertified!==false||
-     image.length<128||image.subarray(0,2).toString()!=='MZ')throw new Error('Addon evidence does not match source, pins, origin or binary');
+     original.length<128||original.subarray(0,2).toString()!=='MZ')throw new Error('Addon evidence does not match source, pins, origin or binary');
+  let signature=null;
+  if(signedAddonPath){
+    if(!/^[0-9A-F]{40}$/.test(publisherThumbprint))throw new Error('Use an externally trusted uppercase publisher certificate thumbprint');
+    signedAddonPath=resolve(signedAddonPath);
+    signature=JSON.parse(run('python',['-B',join(root,'licensing','scripts','verify-addon-signature.py'),originalAddonPath,signedAddonPath,publisherThumbprint]));
+    image=readFileSync(signedAddonPath);
+    if(signature.authenticode!=='Valid'||signature.originalSha256!==hash(original)||
+       signature.signedSha256!==hash(image)||signature.publisherThumbprint!==publisherThumbprint)
+      throw new Error('Signed addon evidence mismatch');
+  }
   // Fresh lockfile build. No user-selected JS, no cached panel from a different
   // branch, and no implicit network origin expansion.
   const npm=process.platform==='win32'?'npm.cmd':'npm';
@@ -83,14 +96,16 @@ export function stage(addonDirectory,outputDirectory){
     if(source()!==commit)throw new Error('Source changed during staging');
     renameSync(temp,outputDirectory);published=true;
     const evidence={schema:1,kind:'hybrid-panel-staging',sourceCommit:commit,target:'windows-x64',
-      addonReceiptSha256:shaFile(join(addonDirectory,'receipt.json')),hostCertified:false,udtPackaged:false,
+      addonReceiptSha256:shaFile(join(addonDirectory,'receipt.json')),addonOriginalSha256:hash(original),
+      addonSha256:hash(image),addonSigned:signature!==null,publisherThumbprint:signature?.publisherThumbprint??null,
+      hostCertified:false,udtPackaged:false,
       files:Object.fromEntries([...entries].map(([name,bytes])=>[name,{bytes:bytes.length,sha256:hash(bytes)}]))};
     return {outputDirectory,...evidence};
   }finally{if(!published)rmSync(temp,{recursive:true,force:true});}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
-    if(process.argv.length!==4)throw new Error('Usage: node licensing/scripts/stage-hybrid-panel.mjs <addon evidence directory> <new staging folder>');
-    console.log(JSON.stringify(stage(process.argv[2],process.argv[3]),null,2));
+    if(![4,6].includes(process.argv.length))throw new Error('Usage: node licensing/scripts/stage-hybrid-panel.mjs <addon evidence directory> <new staging folder> [<signed addon copy> <trusted publisher thumbprint>]');
+    console.log(JSON.stringify(stage(process.argv[2],process.argv[3],{signedAddonPath:process.argv[4],publisherThumbprint:process.argv[5]}),null,2));
   }catch(e){console.error(e.message);process.exitCode=1;}
 }

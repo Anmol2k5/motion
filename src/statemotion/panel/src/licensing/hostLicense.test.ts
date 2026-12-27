@@ -10,10 +10,10 @@ assert.equal(request,'SM-PANEL1\ndevice-id\n\n\n');
 output='{"ok":true}';
 await port.installLease(device,'SM1.YWJj.ZGVm');
 assert.equal(request,'SM-PANEL1\ninstall\n'+device+'\nSM1.YWJj.ZGVm\n');
-await port.clearLease(device);
-assert.equal(request,'SM-PANEL1\nclear\n'+device+'\n\n');
+await port.clearLease(device,'SM1.YWJj.ZGVm');
+assert.equal(request,'SM-PANEL1\nclear\n'+device+'\nSM1.YWJj.ZGVm\n');
 await assert.rejects(()=>port.installLease(device,'SM1.bad\nextra.bad'),LicenseClientError);
-await assert.rejects(()=>port.clearLease('wrong'),LicenseClientError);
+await assert.rejects(()=>port.clearLease('wrong','SM1.X.Y'),LicenseClientError);
 output='{"ok":true,"status":"verified","kind":"paid","expiresAt":2000000000,"matchesLease":true}';
 assert.deepEqual(await port.inspect(device),{status:'verified',kind:'paid',expiresAt:2000000000,matchesLease:true});
 for(const bad of [undefined,'true','{"ok":true,"status":"verified","kind":"paid","expiresAt":2000000000,"matchesLease":true,"activationToken":"secret"}',

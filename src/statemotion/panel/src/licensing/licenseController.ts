@@ -10,7 +10,7 @@ export interface NativeLicensePort {
   deviceId(): Promise<string>;
   installLease(deviceId:string, signedLease:string): Promise<void>;
   inspect(deviceId:string, expectedLease?:string): Promise<NativeLicenseStatus>;
-  clearLease(deviceId:string): Promise<void>;
+  clearLease(deviceId:string, expectedLease:string): Promise<void>;
 }
 export type LicensePhase = 'checking'|'inactive'|'verified'|'restore'|'expired'|'invalid'|'release-pending'|'recovery'|'unavailable';
 export interface LicenseUiState {
@@ -137,7 +137,7 @@ export class LicenseController {
           // A definitive authenticated rejection invalidates the local cache;
           // a timeout, offline or rate limit does not end a valid signed lease.
           await this.store.write({...activation,phase:'invalidating'});
-          await this.clearNative(deviceId);
+          await this.clearNative(deviceId,activation.grant.lease);
           await this.store.remove();
         }
         throw error;
@@ -145,8 +145,8 @@ export class LicenseController {
       await this.accept(deviceId,activation.kind,grant);
     });
   }
-  private async clearNative(deviceId:string){
-    await this.native.clearLease(deviceId);
+  private async clearNative(deviceId:string,expectedLease:string){
+    await this.native.clearLease(deviceId,expectedLease);
     const status=await this.native.inspect(deviceId);
     if(status.status!=='inactive')throw new LicenseClientError('Conflict');
   }
@@ -159,7 +159,7 @@ export class LicenseController {
       // Durable intent before touching either side. Never re-import an offline lease
       // once release started, even if the HTTP outcome or storage removal is unknown.
       if(activation.phase==='active')await this.store.write({...activation,phase:'releasing'});
-      await this.clearNative(deviceId);
+      await this.clearNative(deviceId,activation.grant.lease);
       if(activation.phase!=='invalidating')await this.requests.deactivate(deviceId,activation.grant.activationToken);
       await this.store.remove();
       await this.localStatus();

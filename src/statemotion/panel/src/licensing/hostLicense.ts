@@ -16,7 +16,7 @@ export class HybridNativeLicensePort implements NativeLicensePort {
   constructor(private readonly addon:LicenseAddon){}
   private request(action:'device-id'|'inspect'|'install'|'clear',device='',lease=''):Record<string,unknown>{
     if((action==='device-id'&&(device||lease))||(action!=='device-id'&&!isDeviceId(device))||
-       (lease&&!wireLease(lease))||(action==='install'&&!lease)||(action==='clear'&&lease))
+       (lease&&!wireLease(lease))||((action==='install'||action==='clear')&&!lease))
       throw new LicenseClientError('Input');
     try{
       const raw=this.addon.panelLicenseCommand(['SM-PANEL1',action,device,lease,''].join('\n'));
@@ -51,8 +51,8 @@ export class HybridNativeLicensePort implements NativeLicensePort {
     if(Object.keys(r).length===2&&(r.status==='inactive'||r.status==='expired'||r.status==='invalid'))return {status:r.status};
     throw new LicenseClientError('Protocol');
   }
-  async clearLease(deviceId:string){
-    if(Object.keys(this.request('clear',deviceId)).length!==1)throw new LicenseClientError('Protocol');
+  async clearLease(deviceId:string,expectedLease:string){
+    if(Object.keys(this.request('clear',deviceId,expectedLease)).length!==1)throw new LicenseClientError('Protocol');
   }
 }
 /** Development or unsupported hosts simply omit this provider. Commercial
