@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#19191e;color:#ebebf1;font:13px sans-serif;padding:12px;overflow:auto}
+h1{font-size:18px;margin:0 0 10px}#count{color:#b29bff;font-size:12px}
+p{font-size:12px;color:#c6c5d0;line-height:17px;margin:7px 0}
+button{background:#303039;color:#f6f4ff;border:1px solid #44444e;border-radius:5px;padding:7px 4px;min-height:30px;margin:2px;font-size:12px}
+button:hover{background:#474358}button.active{border-color:#ac8afa;background:#483574}
+#search{width:100%;background:#111115;color:white;padding:6px;border-radius:4px;border:1px solid #41414c}
+#library{height:194px;overflow-y:auto;background:#111115;margin-top:8px}
+#library button{text-align:left;padding-left:9px;display:block;width:97%}
+#times{display:flex;flex-direction:row}#times button{flex:1}
+#apply{width:98%;background:#7144df;font-size:13px;font-weight:bold}
+#status{color:#cec4ff}#name{font-weight:bold;margin-top:10px}
+</style></head><body>
+<h1>StateMotion Keys <span id="count"></span></h1>
+<input id="search" type="text" placeholder="Search presets or categories">
+<div id="library"></div>
+<div id="name"></div><p id="description"></p>
+<div id="times"><button id="auto" class="active">Preset</button><button id="short">0.5 s</button><button id="one">1 s</button><button id="two">2 s</button></div>
+<button id="apply">Apply to selected clip</button>
+<p id="status">Select one video clip. Existing animated properties are protected.</p>
+<script src="main.js"></script></body></html>
