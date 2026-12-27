@@ -24,3 +24,11 @@ assert.throws(()=>parseRange({...range,outTicks:'100'}));assert.throws(()=>parse
 assert.throws(()=>planNativeBake(prop,range,{Scale:100},['Scale','Scale'],{density:'adaptive'}));
 assert.throws(()=>planNativeBake({parameters:{'transform.scaleX.b':2}},range,{Scale:100},['Scale'],{density:'adaptive'}));
 console.log('PASS exact source ticks, all 57 compatible presets, native progress, speed-curve editing, bounded adaptive frame error and refusal cases');
+{
+ const p={parameters:{'transform.scaleX.b':2,'transform.scaleY.b':2,'transform.opacity.a':0,'transition.alignment':0}};
+ const plans=planNativeBake(p,range,{Scale:100,Opacity:100},['Scale','Opacity'],{density:'every-frame',propertyTiming:{Scale:{durationSeconds:1,delaySeconds:1},Opacity:{durationSeconds:.5}}});
+ assert.equal(plans[0].keys[29].value,100,'scale delay');assert.equal(plans[0].keys[60].value,200,'scale completes');
+ assert.equal(plans[1].keys[15].value,100,'opacity completes earlier');
+ assert.throws(()=>planNativeBake(p,range,{Scale:100},['Scale'],{density:'every-frame',propertyTiming:{Scale:{delaySeconds:-1}}}));
+}
+console.log('PASS independent native keyframe property timing');

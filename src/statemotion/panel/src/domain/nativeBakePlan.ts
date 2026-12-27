@@ -11,7 +11,8 @@ export const MAX_BAKE_FRAMES=12000;
 export const MAX_BAKE_KEYS=4000;
 export const TICKS_PER_SECOND=254016000000n;
 export interface BakeRange { inTicks:string;outTicks:string;frameTicks:string }
-export interface BakeSampling { density:'every-frame'|'adaptive'; maxInterval?:number; tolerance?:number;curve?:CurveDocument;durationSeconds?:number }
+export interface PropertyTiming { durationSeconds?:number; delaySeconds?:number; alignment?:AlignmentMode }
+export interface BakeSampling { propertyTiming?:Partial<Record<BakeProperty,PropertyTiming>>; density:'every-frame'|'adaptive'; maxInterval?:number; tolerance?:number;curve?:CurveDocument;durationSeconds?:number }
 export interface PlannedKey {timeTicks:string;value:BakeValue;frame:number}
 export interface BakePropertyPlan {property:BakeProperty;keys:PlannedKey[]}
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n);
@@ -45,17 +46,18 @@ export function parseRange(r:BakeRange){
   if(frames<2n||frames>BigInt(MAX_BAKE_FRAMES))throw Error('Use a clip between 2 and '+MAX_BAKE_FRAMES+' visible frames');
   return {start,end,step,count:Number(frames),duration:Number(end-start)/Number(TICKS_PER_SECOND),frameSeconds:Number(step)/Number(TICKS_PER_SECOND)};
 }
-function canonicalProgress(p:ParameterValues,range:ReturnType<typeof parseRange>,sampling:BakeSampling){
+function canonicalProgress(p:ParameterValues,range:ReturnType<typeof parseRange>,sampling:BakeSampling,property:BakeProperty){
+  const override=sampling.propertyTiming?.[property];
   const read=(id:string)=>number(p,'transition.'+id);
   const input:Omit<ProgressInput,'visibleElapsedSeconds'>={
-    visibleDurationSeconds:range.duration,transitionDurationSeconds:sampling.durationSeconds??read('durationSeconds'),delaySeconds:read('delaySeconds'),
-    alignment:read('alignment') as AlignmentMode,mode:read('mode') as ProgressMode,manualProgress:read('manualProgress'),
+    visibleDurationSeconds:range.duration,transitionDurationSeconds:override?.durationSeconds??sampling.durationSeconds??read('durationSeconds'),delaySeconds:override?.delaySeconds??read('delaySeconds'),
+    alignment:override?.alignment??read('alignment') as AlignmentMode,mode:read('mode') as ProgressMode,manualProgress:read('manualProgress'),
     easing:read('easing') as EasingMode,curve:{x1:read('curveX1'),y1:read('curveY1'),x2:read('curveX2'),y2:read('curveY2'),
       springFrequency:read('spring.frequency'),springDamping:read('spring.damping'),springInitialVelocity:read('spring.initialVelocity'),
       bounceCount:read('bounce.count'),bounceHeightDecay:read('bounce.heightDecay'),bounceTimeDecay:read('bounce.timeDecay'),bounceHangTime:read('bounce.hangTime'),
       anticipation:read('anticipation'),overshoot:read('overshoot')}
   };
-  if(!finite(input.transitionDurationSeconds)||input.transitionDurationSeconds<0||input.transitionDurationSeconds>3600)throw Error('Invalid bake duration');
+  if(!finite(input.transitionDurationSeconds)||input.transitionDurationSeconds<0||input.transitionDurationSeconds>3600||!finite(input.delaySeconds)||input.delaySeconds<0||input.delaySeconds>3600||![0,1,2].includes(input.alignment))throw Error('Invalid property timing');
   const custom=sampling.curve?compileCurve(sampling.curve):null;
   return (frame:number)=>{
     const elapsed=frame*range.frameSeconds;
@@ -122,8 +124,9 @@ function compress(keys:PlannedKey[],label:BakeProperty,sampling:BakeSampling):Pl
 export function planNativeBake(preset:Pick<StateMotionPreset,'parameters'>,range:BakeRange,bases:Partial<Record<BakeProperty,BakeValue>>,selected:BakeProperty[],sampling:BakeSampling):BakePropertyPlan[]{
   const compatibility=bakeCompatibility(preset);if(!compatibility.ok)throw Error(compatibility.reason);
   if(!selected.length||new Set(selected).size!==selected.length||selected.some(p=>!compatibility.properties.includes(p)))throw Error('Select only supported preset properties');
-  const r=parseRange(range),progress=canonicalProgress(preset.parameters,r,sampling),ts=Array.from({length:r.count},(_,i)=>progress(i));
+  const r=parseRange(range);
   const plans=selected.map(property=>{
+    const progress=canonicalProgress(preset.parameters,r,sampling,property),ts=Array.from({length:r.count},(_,i)=>progress(i));
     const base=bases[property];if(base===undefined)throw Error('Missing base '+property);
     const keys=ts.map((t,frame)=>({timeTicks:String(r.start+BigInt(frame)*r.step),value:computeValue(preset.parameters,property,base,t),frame}));
     return {property,keys:compress(keys,property,sampling)};

@@ -4,7 +4,7 @@
 import type {premierepro} from '@adobe/premierepro';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
 import {bakeCompatibility,planNativeBake,parseRange,sameBakeValue,MAX_BAKE_KEYS,type BakeRange,type BakeProperty,type BakeValue,type BakeSampling,type BakePropertyPlan,type PlannedKey} from '../domain/nativeBakePlan.ts';
-type Runtime=Pick<premierepro,'Project'|'TickTime'|'PointF'|'Keyframe'>;
+type Runtime=Pick<premierepro,'Project'|'TickTime'|'PointF'|'Keyframe'|'ClipProjectItem'>;
 type Project=NonNullable<Awaited<ReturnType<Runtime['Project']['getActiveProject']>>>;
 type Sequence=NonNullable<Awaited<ReturnType<Project['getActiveSequence']>>>;
 type Selected=Awaited<ReturnType<Awaited<ReturnType<Sequence['getSelection']>>['getTrackItems']>>[number];
@@ -52,7 +52,7 @@ function allowedComponent(match:string,display:string):'Motion'|'Opacity'|null{
 }
 export function createNativeBakeAdapter(runtime?:Runtime){
   const host=runtime??(globalThis as {require?:(name:string)=>unknown}).require?.('premierepro') as Runtime|undefined;
-  if(!host?.Project?.getActiveProject||!host.TickTime?.createWithTicks||!host.PointF||!Number.isInteger(host.Keyframe?.INTERPOLATION_MODE_LINEAR))return undefined;
+  if(!host?.Project?.getActiveProject||!host.TickTime?.createWithTicks||!host.PointF||!host.ClipProjectItem?.cast||!Number.isInteger(host.Keyframe?.INTERPOLATION_MODE_LINEAR))return undefined;
   const reviews=new WeakMap<BakeReview,ReviewRecord>();
   let busy=false;
   async function snapshot(request:NativeBakeRequest):Promise<ReviewRecord>{
@@ -64,9 +64,9 @@ export function createNativeBakeAdapter(runtime?:Runtime){
     const frameTicks=await seq.getTimebase(),clips:Clip[]=[];
     for(const item of items as VideoItem[]){
       check(Number(await item.getSpeed())===1&&!Number(await item.isSpeedReversed())&&!await item.isAdjustmentLayer(),'Use forward 100% speed video clips; adjustment and retimed clips are not supported');
-      const media=await item.getProjectItem();
+      const media=host!.ClipProjectItem.cast(await item.getProjectItem());
       // Nested sequences expose their own time mapping, not supported here.
-      if(typeof (media as any)?.isSequence==='function')check(!await (media as any).isSequence(),'Nested sequences are not supported');
+      check(media&&typeof media.isSequence==='function'&&!await media.isSequence(),'Nested sequences and unidentified media are not supported');
       const range={inTicks:(await item.getInPoint()).ticks,outTicks:(await item.getOutPoint()).ticks,frameTicks};
       const start=(await item.getStartTime()).ticks,end=(await item.getEndTime()).ticks;
       parseRange(range);
