@@ -7,6 +7,7 @@ import {DiagnosticsView} from './ui/diagnosticsView.ts';
 import {LicenseCenterView} from './ui/licenseCenter.ts';
 import {mountAdvancedCurveEditor} from './ui/advancedCurveEditor.ts';
 import {mountNativeBakePanel} from './ui/nativeBakePanel.ts';
+import {createNativeBakeAdapter,type NativeBakeAdapter} from './host/nativeBake.ts';
 import {linearCurve} from './domain/advancedCurve.ts';
 import {supportsKeyframePreset} from './domain/keyframeCompatibility.ts';
 import type {StateMotionPreset} from './domain/presetSchema.ts';
@@ -19,13 +20,17 @@ import {BUNDLED_PRESETS} from './starter/bundledPresets.ts';
 import type {PresetRepository,LibraryModel} from './domain/presetStorage.ts';
 import type {PremiereAdapter,ApplyReport} from './host/premiereAdapter.ts';
 import type {UserInteraction} from './host/userInteraction.ts';
-export interface PanelDependencies {repo:PresetRepository;adapter:PremiereAdapter;interaction:UserInteraction;licenseController?:LicenseController;}
-export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licenseController}:PanelDependencies):Promise<void>{
+export interface PanelDependencies {repo:PresetRepository;adapter:PremiereAdapter;interaction:UserInteraction;licenseController?:LicenseController;nativeBakeAdapter?:NativeBakeAdapter|null;}
+export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licenseController,nativeBakeAdapter}:PanelDependencies):Promise<void>{
  clear(app);await repo.init();await repo.installBundled(BUNDLED_PRESETS);
  let selectionCount=0,selectionRequest=0;
  let curve=linearCurve(),chosenKeyframePreset:StateMotionPreset|undefined;
  let advancedEditor:ReturnType<typeof mountAdvancedCurveEditor>|undefined;
  let nativeBake:ReturnType<typeof mountNativeBakePanel>|undefined;
+ // Own the adapter for the panel session rather than for an individual tab.
+ // Reviews remain view-scoped; only verified bake recovery receipts persist.
+ let sessionBake=nativeBakeAdapter??null;
+ if(nativeBakeAdapter===undefined)try{sessionBake=createNativeBakeAdapter()??null;}catch{/* Unsupported host remains unavailable. */}
  const diagnostic:DiagnosticInput={effectMatchName:EXPECTED_MATCH_NAME,selectionCount:0,contractStatus:'unknown',lastOperation:'none'};
  const record=(report:ApplyReport,label:string)=>{
   diagnostic.lastOperation=`${label}: ${report.applied.length} applied, ${report.failed.length} failed, ${report.skipped.length} skipped`;
@@ -75,7 +80,7 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
    const library=el('button',{class:'sm-btn secondary',text:'Choose native preset','data-action':'choose-keyframe-preset'});
    library.addEventListener('click',async()=>{libraryView.selectKeyframeMode();await selectTab(0);});
    target.append(el('div',{class:'sm-timeline-head'},[el('strong',{text:'Native Premiere keyframes'}),library]));
-   nativeBake=mountNativeBakePanel(target,{getPreset:()=>chosenKeyframePreset,getCurve:()=>curve});
+   nativeBake=mountNativeBakePanel(target,{getPreset:()=>chosenKeyframePreset,getCurve:()=>curve,adapter:sessionBake});
   }},
   {id:'manage',label:'Organize',independent:true,render:(target:HTMLElement)=>manage.render(target)},
   {id:'diagnostics',label:'About',render:(target:HTMLElement)=>diagnostics.render(target)},

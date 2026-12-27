@@ -26,3 +26,27 @@ assert.equal(root.querySelectorAll('.sm-card').length,57);
 await root.querySelector('[data-tab="curves"]')!.click();
 assert.equal(root.querySelector('[aria-label="Selected knot"]')!.querySelectorAll('option').length,3,'curve document persists between views');
 console.log('PASS production bootstrap wires unified preset mode, nonwriting reviewed timeline and retained curves while native host unavailable');
+// A verified adapter-owned receipt survives leaving Timeline, but approval
+// does not: switching tabs requires explicit fresh restore review.
+let receipt:any={label:'Fixture bake',properties:['Scale'],clips:1},restores=0;
+const sessionAdapter={
+ latestReceipt:()=>receipt,
+ restore:async(r:unknown,properties:string[],current:()=>boolean)=>{
+  assert.equal(r,receipt);assert.deepEqual(properties,['Scale']);assert.ok(current());
+  restores++;receipt=undefined;return {verified:true,receipt,restored:1};
+ },
+};
+await startPanel(container,{repo,adapter,interaction,nativeBakeAdapter:sessionAdapter} as never);
+await root.querySelector('[data-tab="timeline"]')!.click();
+assert.ok(root.textContent.includes('Fixture bake'));
+await root.querySelector('[data-action="native-bake-restore-review"]')!.click();
+assert.equal(root.querySelector('[data-action="native-bake-restore"]')!.disabled,false);
+await root.querySelector('[data-tab="curves"]')!.click();
+await root.querySelector('[data-tab="timeline"]')!.click();
+assert.equal(restores,0);assert.equal(root.querySelector('[data-action="native-bake-restore"]')!.disabled,true,'stale review must not survive');
+await root.querySelector('[data-action="native-bake-restore-review"]')!.click();
+await root.querySelector('[data-action="native-bake-restore"]')!.click();
+assert.equal(restores,1);
+await root.querySelector('[data-tab="library"]')!.click();await root.querySelector('[data-tab="timeline"]')!.click();
+assert.equal(root.querySelector('[data-action="native-bake-restore"]'),null,'restored receipt cleared from session adapter');
+console.log('PASS verified bake receipt survives tab routing; restore approval never survives');
