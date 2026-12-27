@@ -22,9 +22,10 @@ Baseline: integration/statemotion-production `2e17db7497626f6ec278da15bf26870f1a
 | Resolution | Old peak RSS | New peak RSS | Old elapsed | New elapsed | Both exact output digests |
 |---|---:|---:|---:|---:|---|
 | 1920x1080 | 131200 KiB | 66432 KiB | 925.420 ms | 348.685 ms | `09c589c712413995` |
+| 2560x1440 | 231808 KiB | 116736 KiB | 993.774 ms | 440.311 ms | `3ec211603a18f10d` |
 | 3840x2160 | 519936 KiB | 260736 KiB | 1556.082 ms | 1014.282 ms | `9d14976ee5276c3c` |
 
-One run on a concurrently shared cloud machine: measured memory savings are clear, timing varies with host workload. This fixture does not allocate a decoded footage source world and is not a real Premiere playback, GPU or export benchmark. It cannot establish Adobe host performance. For repeatability compile the same benchmark against the baseline and candidate with the four include roots (`src/statemotion/{renderer,progress,adobe}`, `shared/generated`), the three native source implementations (`transform_render.cpp`, `progress_engine.cpp`, `easing.cpp`), C++17 `-O2 -pthread -ldl`, then execute at widths 1920 and 3840 separately.
+One run on a concurrently shared cloud machine: measured memory savings are clear, timing varies with host workload. This fixture does not allocate a decoded footage source world and is not a real Premiere playback, GPU or export benchmark. It cannot establish Adobe host performance. For repeatability compile the same benchmark against the baseline and candidate with the four include roots (`src/statemotion/{renderer,progress,adobe}`, `shared/generated`), the three native source implementations (`transform_render.cpp`, `progress_engine.cpp`, `easing.cpp`), C++17 `-O2 -pthread -ldl`, then execute at widths 1920, 2560 and 3840 separately. The checked-in `python3 tools/quality/benchmark-shutter.py` automates the comparison, uses fresh temporary output directories and fails on a digest mismatch. 8K was deliberately not measured because its baseline scratch allocation alone exceeds 1 GiB; no estimate is presented as a measurement.
 
 ## SDK boundary and known release blockers
 
