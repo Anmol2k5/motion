@@ -18,6 +18,8 @@
 #include "statemotion_host_flags.h"
 #include "statemotion_point_default.hpp"
 #include "statemotion_world_pixels.hpp"
+#include "statemotion_host_pixel_format.hpp"
+#include "statemotion_host_diagnostic.hpp"
 #include "statemotion_commercial_gate.hpp"
 #include "../renderer/frame_render.hpp"
 #include "../renderer/opencl_render.hpp"
@@ -86,7 +88,7 @@ GlobalSetup(
     // keyframed Manual Progress sample changes.
     out_data->out_flags = PF_OutFlag_NON_PARAM_VARY | PF_OutFlag_WIDE_TIME_INPUT;
 
-    return PF_Err_NONE;
+    return statemotion::hostformat::registerPremiereFormats(in_data);
 }
 
 static PF_Err
@@ -249,33 +251,14 @@ smParamIndex(int diskId)
 }
 
 
-// The legacy PF_Cmd_RENDER path hands an 8-bit world when no depth capability is
-// declared, or a 16-bit world under DEEP_COLOR_AWARE. Float
-// worlds only arrive on the SmartFX path, which this effect does not implement.
-// Reading the world at the wrong depth (the prior float-only cast) over-reads
-// past every row and the buffer end -> host low-level exception (AEVideoFilter).
-static statemotion::world::WorldDepth
-smWorldDepth(const PF_EffectWorld *world)
-{
-    return PF_WORLD_IS_DEEP(world)
-        ? statemotion::world::WorldDepth::Sixteen
-        : statemotion::world::WorldDepth::Eight;
+// Every frame uses independently queried input and output layouts.
+static void smWorldToPixels(const PF_EffectWorld* w,statemotion::world::WorldLayout layout,
+                            std::vector<statemotion::Pixel>& pixels){
+    statemotion::world::worldToPixels(w->data,w->width,w->height,w->rowbytes,layout,pixels);
 }
-
-static void
-smWorldToPixels(const PF_EffectWorld *world, std::vector<statemotion::Pixel> &out)
-{
-    statemotion::world::worldToPixels(
-        world->data, world->width, world->height,
-        static_cast<std::ptrdiff_t>(world->rowbytes), smWorldDepth(world), out);
-}
-
-static void
-smPixelsToWorld(const std::vector<statemotion::Pixel> &in, PF_EffectWorld *world)
-{
-    statemotion::world::pixelsToWorld(
-        in, world->data, world->width, world->height,
-        static_cast<std::ptrdiff_t>(world->rowbytes), smWorldDepth(world));
+static void smPixelsToWorld(const std::vector<statemotion::Pixel>& pixels,PF_EffectWorld* w,
+                            statemotion::world::WorldLayout layout){
+    statemotion::world::pixelsToWorld(pixels,w->data,w->width,w->height,w->rowbytes,layout);
 }
 
 static PF_Err
@@ -286,17 +269,27 @@ Render(
     PF_LayerDef *output)
 {
     PF_Err err = PF_Err_NONE;
+    const unsigned diagnosticFrame=statemotion::hostdiag::beginFrame();
+    const auto finish=[&](PF_Err result){
+        statemotion::hostdiag::status(diagnosticFrame,"render-result",result);return result;
+    };
 
-    if (!in_data || !out_data || !output || !params || !params[STATEMOTION_INPUT]) return PF_Err_BAD_CALLBACK_PARAM;
+    if (!in_data || !out_data || !output || !params || !params[STATEMOTION_INPUT]) return finish(PF_Err_BAD_CALLBACK_PARAM);
     // The SDK supplies the registered parameter array for Render; validate
     // every expected definition pointer before reading native union fields.
     for (size_t i = 0; i < sizeof(statemotion::contract::kBindings) / sizeof(statemotion::contract::kBindings[0]); ++i)
-        if (!params[STATEMOTION_INPUT + 1 + i]) return PF_Err_BAD_CALLBACK_PARAM;
+        if (!params[STATEMOTION_INPUT + 1 + i]) return finish(PF_Err_BAD_CALLBACK_PARAM);
     PF_EffectWorld *src = &params[STATEMOTION_INPUT]->u.ld;
     PF_EffectWorld *dst = output;
-    if (!statemotion::world::validWorld(src->data, src->width, src->height, src->rowbytes, smWorldDepth(src)) ||
-        !statemotion::world::validWorld(dst->data, dst->width, dst->height, dst->rowbytes, smWorldDepth(dst)))
-        return PF_Err_BAD_CALLBACK_PARAM;
+    const auto srcFormat=statemotion::hostformat::query(in_data,src);
+    const auto dstFormat=statemotion::hostformat::query(in_data,dst);
+    statemotion::hostdiag::line(diagnosticFrame,"input",srcFormat.label,srcFormat.queried,srcFormat.supported,src->width,src->height,src->rowbytes,src->world_flags);
+    statemotion::hostdiag::line(diagnosticFrame,"output",dstFormat.label,dstFormat.queried,dstFormat.supported,dst->width,dst->height,dst->rowbytes,dst->world_flags);
+    if(!srcFormat.supported||!dstFormat.supported||dstFormat.layout.alpha==statemotion::world::AlphaEncoding::Opaque)
+        return finish(PF_Err_BAD_CALLBACK_PARAM);
+    if (!statemotion::world::validWorldLayout(src->data, src->width, src->height, src->rowbytes, srcFormat.layout) ||
+        !statemotion::world::validWorldLayout(dst->data, dst->width, dst->height, dst->rowbytes, dstFormat.layout))
+        return finish(PF_Err_BAD_CALLBACK_PARAM);
 
     const int W = output->width;
     const int H = output->height;
@@ -409,7 +402,8 @@ Render(
         posB.x, posB.y, sxb, syb, rb, anchorB.x, anchorB.y, ob);
 
     std::vector<statemotion::Pixel> srcPix, dstPix;
-    smWorldToPixels(src, srcPix);
+    smWorldToPixels(src, srcFormat.layout, srcPix);
+    statemotion::hostdiag::pixels(diagnosticFrame,"decoded-input",srcPix);
     struct Ctx { const std::vector<statemotion::Pixel> *buf; int w; };
     Ctx ctx{&srcPix, SW};
     auto sample = [](void *user, int x, int y) -> statemotion::Pixel {
@@ -429,8 +423,9 @@ Render(
     if (!statemotion::evaluateProgress(frame.progress).ok) {
         statemotion::world::identityPixels(srcPix, SW, SH, dstPix, W, H);
         statemotion::licensing::enforceRenderEntitlement(dstPix, W, H);
-        smPixelsToWorld(dstPix, dst);
-        return err;
+        statemotion::hostdiag::pixels(diagnosticFrame,"identity-fallback-output",dstPix);
+        smPixelsToWorld(dstPix, dst, dstFormat.layout);
+        return finish(err);
     }
     frame.sampleCount=mblurEnabled?mblurSamples:1;
     frame.shutterSeconds=statemotion::host::shutterDurationSeconds(
@@ -447,7 +442,7 @@ Render(
             in_data->time_scale,frame.shutterSeconds,samples);
         if(!statemotion::host::manualCheckoutAvailable(times,
             in_data->inter.checkout_param!=nullptr,in_data->inter.checkin_param!=nullptr))
-            return PF_Err_INVALID_CALLBACK;
+            return finish(PF_Err_INVALID_CALLBACK);
         for(int i=0;i<times.count;++i){
             double value=manual;
             if(i>0 && times.time[i]==times.time[i-1]){
@@ -459,14 +454,14 @@ Render(
                 AEFX_CLR_STRUCT(checked);
                 err=PF_CHECKOUT_PARAM(in_data,smParamIndex(statemotion::ids::kTransitionManualProgress),
                                       times.time[i],times.step,times.scale,&checked);
-                if(err!=PF_Err_NONE)return err;
+                if(err!=PF_Err_NONE)return finish(err);
                 const bool correctType=checked.param_type==PF_Param_FLOAT_SLIDER;
                 if(correctType)value=checked.u.fs_d.value;
                 err=PF_CHECKIN_PARAM(in_data,&checked);
-                if(err!=PF_Err_NONE)return err;
-                if(!correctType)return PF_Err_BAD_CALLBACK_PARAM;
+                if(err!=PF_Err_NONE)return finish(err);
+                if(!correctType)return finish(PF_Err_BAD_CALLBACK_PARAM);
             }
-            if(!std::isfinite(value))return PF_Err_BAD_CALLBACK_PARAM;
+            if(!std::isfinite(value))return finish(PF_Err_BAD_CALLBACK_PARAM);
             frame.manualShutterProgress[i]=std::clamp(value,0.0,100.0)/100.0;
         }
         frame.manualShutterCount=times.count;
@@ -508,18 +503,25 @@ Render(
     fxB.glowEnabled=glowEnB;
     fxB.glowAmount=(glowAmountB/100.0);
     fxB.glowRadius=glowRadiusB;
-    if (!statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H)) {
+    if(diagnosticFrame){
+        const auto plans=statemotion::framePlans(frame);
+        if(!plans.empty())statemotion::hostdiag::plan(diagnosticFrame,plans.front(),statemotion::evaluateProgress(frame.progress).result.easedProgress);
+    }
+    const bool usedOpenCL=statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H);
+    statemotion::hostdiag::status(diagnosticFrame,usedOpenCL?"backend-opencl":"backend-cpu",0);
+    if (!usedOpenCL) {
         // Source pixels have been copied into an immutable private vector;
         // workers never use Adobe host callbacks or outlive Render.
         statemotion::renderFrame(frame,sample,&ctx,W,H,dstPix.data(),{true,4,256*1024});
     }
 
     statemotion::licensing::enforceRenderEntitlement(dstPix, W, H);
-    smPixelsToWorld(dstPix, dst);
+    statemotion::hostdiag::pixels(diagnosticFrame,"rendered-output",dstPix);
+    smPixelsToWorld(dstPix, dst, dstFormat.layout);
 
     (void)out_data;
 
-    return err;
+    return finish(err);
 }
 
 DllExport PF_Err
