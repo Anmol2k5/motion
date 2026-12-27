@@ -17,6 +17,7 @@ import unittest
 import zipfile
 
 import release
+import update_catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = Path(release.__file__)
@@ -256,6 +257,23 @@ class CLIIntegrationTest(unittest.TestCase):
             '--trusted-manifest-sha256',package['manifestSha256'],'--installed-version','0.0.1').returncode,0)
         with (self.out/'StateMotion.aex').open('ab') as stream: stream.write(b'altered')
         self.assertNotEqual(self.run_cli(*args).returncode,0)
+
+    def test_repeatable_archive_exact_inventory(self):
+        result=self.run_cli(*self.base_args,'--channel','host-validation')
+        self.assertEqual(result.returncode,0,result.stderr)
+        digest=json.loads(result.stdout)['manifestSha256']
+        first=self.dir/'first.zip';second=self.dir/'second.zip'
+        a=update_catalog.archive_release(self.out,digest,first)
+        b=update_catalog.archive_release(self.out,digest,second)
+        self.assertEqual(a,b); self.assertEqual(first.read_bytes(),second.read_bytes())
+        with self.assertRaises(FileExistsError): update_catalog.archive_release(self.out,digest,first)
+        with self.assertRaises(ValueError):
+            update_catalog.prepare_record(self.out,digest,first,'https://example.invalid/a.zip','stable',1000,self.dir/'catalog.json',now=1000)
+        (self.out/'unapproved.exe').write_bytes(b'not package payload')
+        with self.assertRaises(ValueError): update_catalog.archive_release(self.out,digest,self.dir/'extra.zip')
+        (self.out/'unapproved.exe').unlink()
+        (self.out/'SHA256SUMS.txt').write_bytes(b'wrong checksum sidecar')
+        with self.assertRaises(ValueError): update_catalog.archive_release(self.out,digest,self.dir/'wrong.zip')
 
     def test_commercial_unsigned_fails_without_output(self):
         result=self.run_cli(*self.base_args,'--channel','commercial')
