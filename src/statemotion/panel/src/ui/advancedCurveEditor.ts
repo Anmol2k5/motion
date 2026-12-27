@@ -24,7 +24,7 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
   container.append(root);
   const msg=(text:string)=>status.textContent=text;
   function guarded(run:()=>void){try{if(!disposed)run()}catch(e){msg(e instanceof Error?e.message:'Invalid curve change')}}
-  const button=(label:string,run:()=>void,id:string)=>{const b=el('button',{type:'button',class:'sm-btn secondary',text:label,'data-action':id});b.addEventListener('click',()=>guarded(run));return b};
+  const button=(label:string,run:()=>void,id:string)=>{const b=el('button',{type:'button',class:'sm-btn secondary',text:label,'data-action':id});b.addEventListener('click',()=>guarded(()=>{if(drag)cancelDrag();run()}));return b};
   function checkSelection(){selected=clamp(selected,0,current.knots.length-1);if(selected===0&&side==='incoming'||selected===current.knots.length-1&&side==='outgoing')side='point'}
   function notify(){options.onChange?.(validateCurve(current))}
   function commit(next:CurveDocument,previous=current){
@@ -35,12 +35,12 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
   const mode=el('select',{class:'sm-input','aria-label':'Graph mode'});
   for(const [value,label] of [['value','Value graph'],['speed','Speed graph']])mode.append(el('option',{value,text:label}));
   mode.value=current.mode;
-  mode.addEventListener('change',()=>guarded(()=>commit(changeCurveMode(mode.value==='speed'?'speed':'value'))));
+  mode.addEventListener('change',()=>guarded(()=>{const next=mode.value==='speed'?'speed':'value';if(drag)cancelDrag();commit(changeCurveMode(next));}));
   const preset=el('select',{class:'sm-input','aria-label':'Curve template'});
   for(const name of ['linear','ease','spring','elastic','bounce'])preset.append(el('option',{value:name,text:name[0].toUpperCase()+name.slice(1)}));
   const gridInput=el('input',{class:'sm-input',type:'number',min:'2',max:'32',value:'10','aria-label':'Grid divisions'});
   gridInput.style.width='65px';
-  gridInput.addEventListener('change',()=>guarded(()=>{grid=clamp(Math.round(Number(gridInput.value)||10),2,32);gridInput.value=String(grid);renderGraph()}));
+  gridInput.addEventListener('change',()=>guarded(()=>{if(drag)cancelDrag();grid=clamp(Math.round(Number(gridInput.value)||10),2,32);gridInput.value=String(grid);renderGraph()}));
   const snapInput=el('input',{type:'checkbox','aria-label':'Snap curve points to grid'});
   snapInput.addEventListener('change',()=>{snap=snapInput.checked});
   function shift(delta:number){const span=to-from;from=clamp(from+delta,0,1-span);to=from+span;renderGraph()}
@@ -88,14 +88,20 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
       const target=svg.querySelector('.curve-h-'+i+'-'+s);
       target?.addEventListener('mousedown',event=>{
         if(disposed||drag)return;const e=event as MouseEvent;e.preventDefault();selected=i;side=s;
-        drag={before:validateCurve(current),index:i,side:s,rect:svg.getBoundingClientRect()};
-        document.addEventListener('mousemove',onMove);document.addEventListener('mouseup',onUp);renderFields();
+        const rect=svg.getBoundingClientRect();if(rect.width<=0||rect.height<=0)return;
+        drag={before:validateCurve(current),index:i,side:s,rect};
+        document.addEventListener('mousemove',onMove);document.addEventListener('mouseup',onUp);
+        document.addEventListener('keydown',onDragKey);
+        document.addEventListener('visibilitychange',cancelDrag);
+        globalThis.window?.addEventListener('blur',cancelDrag);
+        globalThis.window?.addEventListener('resize',cancelDrag);
+        renderFields();
       });
     }
   }
   function onMove(e:MouseEvent){
     if(!drag||disposed)return;e.preventDefault();
-    if(drag.rect.width<=0||drag.rect.height<=0)return;
+    if(!geometryIsCurrent()){cancelDrag();return;}
     // SVG viewBox default meet letterboxes when host narrows the panel.
     const scale=Math.min(drag.rect.width/W,drag.rect.height/H),left=drag.rect.left+(drag.rect.width-W*scale)/2,top=drag.rect.top+(drag.rect.height-H*scale)/2;
     let px=from+((e.clientX-left)/scale-P)/(W-2*P)*(to-from);
@@ -103,9 +109,24 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
     if(snap){px=Math.round(px*grid)/grid;py=Math.round(py*grid)/grid;}
     guarded(()=>{current=drag!.side==='point'?moveKnot(drag!.before,drag!.index,{x:px,y:py}):moveHandle(drag!.before,drag!.index,drag!.side,{x:px,y:py});renderGraph();renderFields()});
   }
-  function onUp(){
-    if(!drag)return;const before=drag.before;drag=null;
+  function geometryIsCurrent(){
+    const live=graph.querySelector('svg')?.getBoundingClientRect(),saved=drag?.rect;
+    return !!live&&!!saved&&live.width>0&&live.height>0&&[live.left-saved.left,live.top-saved.top,live.width-saved.width,live.height-saved.height].every(n=>Math.abs(n)<.5);
+  }
+  function detachDrag(){
     document.removeEventListener('mousemove',onMove);document.removeEventListener('mouseup',onUp);
+    document.removeEventListener('keydown',onDragKey);document.removeEventListener('visibilitychange',cancelDrag);
+    globalThis.window?.removeEventListener('blur',cancelDrag);
+    globalThis.window?.removeEventListener('resize',cancelDrag);
+  }
+  function cancelDrag(){
+    if(!drag)return;current=drag.before;drag=null;detachDrag();
+    if(!disposed){render();msg('Curve drag canceled.')}
+  }
+  function onDragKey(e:KeyboardEvent){if(e.key==='Escape'){e.preventDefault();cancelDrag()}}
+  function onUp(){
+    if(!drag)return;if(!geometryIsCurrent()){cancelDrag();return}
+    const before=drag.before;drag=null;detachDrag();
     guarded(()=>commit(current,before));render();
   }
   function renderFields(){
@@ -120,11 +141,11 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
     const xn=el('input',{class:'sm-input',type:'number',step:'.01',value:String(+p.x.toFixed(5)),'aria-label':'Time coordinate'});
     const yn=el('input',{class:'sm-input',type:'number',step:'.01',value:String(+p.y.toFixed(5)),'aria-label':'Value or speed coordinate'});
     xn.style.width='80px';yn.style.width='80px';
-    const update=()=>guarded(()=>{const value={x:Number(xn.value),y:Number(yn.value)};commit(side==='point'?moveKnot(current,selected,value):moveHandle(current,selected,side,value))});
+    const update=()=>guarded(()=>{const value={x:Number(xn.value),y:Number(yn.value)};if(drag)cancelDrag();commit(side==='point'?moveKnot(current,selected,value):moveHandle(current,selected,side,value))});
     xn.addEventListener('change',update);yn.addEventListener('change',update);
     const linked=el('input',{type:'checkbox','aria-label':'Linked handles'});linked.checked=k.linked;
     linked.disabled=selected===0||selected===current.knots.length-1;
-    linked.addEventListener('change',()=>guarded(()=>commit(setLinked(current,selected,linked.checked))));
+    linked.addEventListener('change',()=>guarded(()=>{const checked=linked.checked;if(drag)cancelDrag();commit(setLinked(current,selected,checked))}));
     props.append(pointPicker,part,el('label',{},['X ',xn]),el('label',{},['Y ',yn]),el('label',{},[linked,'Linked']));
   }
   function readSaved():Record<string,CurveDocument>{
@@ -143,5 +164,5 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
   }
   function render(){mode.value=current.mode;renderGraph();renderFields()}
   refreshSaved();render();
-  return {getCurve:()=>validateCurve(current),setCurve:(doc:CurveDocument)=>{commit(doc);fit()},dispose(){disposed=true;if(timer)clearInterval(timer);drag=null;document.removeEventListener('mousemove',onMove);document.removeEventListener('mouseup',onUp);root.remove()}};
+  return {getCurve:()=>validateCurve(current),setCurve:(doc:CurveDocument)=>{if(disposed)return;if(drag)cancelDrag();commit(doc);fit()},dispose(){disposed=true;if(timer)clearInterval(timer);cancelDrag();detachDrag();root.remove()}};
 }

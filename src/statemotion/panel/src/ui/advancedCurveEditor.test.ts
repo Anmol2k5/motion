@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {installDom,TestElement} from '../testing/dom.ts';
 import {mountAdvancedCurveEditor} from './advancedCurveEditor.ts';
 import {linearCurve,compileCurve} from '../domain/advancedCurve.ts';
-const {container}=installDom(),storage=new Map<string,string>();
+const {container,document}=installDom(),storage=new Map<string,string>();
 (globalThis as any).localStorage={getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v)};
 const changes:any[]=[];
 const editor=mountAdvancedCurveEditor(container,{onChange:c=>changes.push(c)});
@@ -20,5 +20,18 @@ assert.equal(editor.getCurve().mode,'speed');
 const exchange=root.querySelector('[aria-label="Curve document JSON"]')!;exchange.value=JSON.stringify(linearCurve());await action('curve-import').dispatch('click');assert.equal(editor.getCurve().mode,'value');
 exchange.value='{"mode":"unexpected"}';await action('curve-import').dispatch('click');assert.equal(editor.getCurve().mode,'value');
 assert.ok(changes.length>=6);
-editor.dispose();assert.equal(root.children.length,0);
+// An interrupted drag must not commit a transient graph to the parent.
+const before=editor.getCurve(),prior=changes.length;
+await root.querySelector('.curve-h-0-outgoing')!.dispatch('mousedown');
+await document.dispatch('mousemove',{clientX:91,clientY:100});
+await document.dispatch('keydown',{key:'Escape'});
+await document.dispatch('mouseup');assert.equal(changes.length,prior);assert.deepEqual(editor.getCurve(),before);
+// A responsive resize changes the viewBox mapping; cancel, do not commit.
+await root.querySelector('.curve-h-0-outgoing')!.dispatch('mousedown');
+const svg=root.querySelector('svg')!;svg.getBoundingClientRect=()=>({left:0,top:0,width:160,height:200});
+await document.dispatch('mousemove',{clientX:90,clientY:100});await document.dispatch('mouseup');
+assert.equal(changes.length,prior);assert.deepEqual(editor.getCurve(),before);
+// Detached editor must ignore later mouse callbacks.
+await root.querySelector('.curve-h-0-outgoing')!.dispatch('mousedown');
+editor.dispose();await document.dispatch('mouseup');assert.equal(changes.length,prior);assert.equal(root.children.length,0);
 console.log('PASS mounted graph editor: add/undo/redo, speed mode, saved curves, validated import and disposal');
