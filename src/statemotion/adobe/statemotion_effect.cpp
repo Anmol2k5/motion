@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "statemotion_effect.h"
+#include "statemotion_host_flags.h"
 #include "statemotion_point_default.hpp"
 #include "statemotion_world_pixels.hpp"
 #include "statemotion_commercial_gate.hpp"
@@ -75,8 +76,13 @@ GlobalSetup(
 
     statemotion::licensing::initializeCommercialGate();
 
-    // No capabilities beyond the mandatory software render are declared.
-    out_data->out_flags = 0;
+    // A/B progress and gradient phase vary with elapsed time even when the
+    // source is a still and every parameter has a constant value. Advertise
+    // this dependency during discovery/setup so cached static input cannot
+    // suppress a subsequent animation frame. No deep-world/GPU flag is set.
+    static_assert(STATEMOTION_GLOBAL_OUTFLAGS == PF_OutFlag_NON_PARAM_VARY,
+                  "PiPL and Adobe SDK outflag mismatch");
+    out_data->out_flags = PF_OutFlag_NON_PARAM_VARY;
 
     return PF_Err_NONE;
 }
@@ -242,7 +248,7 @@ smParamIndex(int diskId)
 
 
 // The legacy PF_Cmd_RENDER path hands an 8-bit world when no depth capability is
-// declared (out_flags = 0), or a 16-bit world under DEEP_COLOR_AWARE. Float
+// declared, or a 16-bit world under DEEP_COLOR_AWARE. Float
 // worlds only arrive on the SmartFX path, which this effect does not implement.
 // Reading the world at the wrong depth (the prior float-only cast) over-reads
 // past every row and the buffer end -> host low-level exception (AEVideoFilter).
@@ -425,8 +431,8 @@ Render(
         return err;
     }
     frame.sampleCount=mblurEnabled?mblurSamples:1;
-    frame.shutterSeconds=(mblurEnabled&&in_data->time_scale>0)?
-        static_cast<double>(in_data->time_step)/in_data->time_scale*(mblurAngle/360.0):0;
+    frame.shutterSeconds=statemotion::host::shutterDurationSeconds(
+        mblurEnabled,in_data->time_step,in_data->time_scale,mblurAngle);
     frame.gradientCycleSpeed=strokeSpeed;
     auto &fxA=frame.effectsA;
     fxA.cropLeft=statemotion::native::percentToFraction(cropLA);

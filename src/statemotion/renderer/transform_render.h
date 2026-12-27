@@ -121,8 +121,10 @@ using Sampler = Pixel(*)(void* user, int x, int y);
 // Returns false without writing for invalid arguments/ranges or partial glow
 // (glow is a full-frame neighborhood filter). Disjoint non-glow regions may
 // run concurrently if the caller's sampler and its context are thread-safe.
+// When accumulate=true, adds this sample to existing output rather than
+// replacing it. Glow requires full-frame scratch and cannot accumulate here.
 bool renderRows(const CpuRenderPlan& p, Sampler sampler, void* user,
-                int outW, int outH, int firstRow, int rowCount, Pixel* out);
+                int outW, int outH, int firstRow, int rowCount, Pixel* out, bool accumulate = false);
 
 // Render one full frame. `out` must hold outW*outH pixels (row-major). Deterministic.
 // Premultiplied-alpha output; opacity scales all four channels equally (handoff 3).

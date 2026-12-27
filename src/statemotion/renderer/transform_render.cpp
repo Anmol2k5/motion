@@ -219,90 +219,97 @@ double sampleTransformedAlphaAt(const CpuRenderPlan& p, Sampler sampler, void* u
 
 }  // namespace
 
-static void renderContentRows(const CpuRenderPlan& p, Sampler sampler, void* user,
-            int outW, int firstRow, int endRow, Pixel* out) {
-    if (p.fullyTransparent) {
-        std::fill(out+static_cast<size_t>(firstRow)*outW,
-                  out+static_cast<size_t>(endRow)*outW,Pixel{});
-        return;
-    }
-    for (int y = firstRow; y < endRow; ++y) {
-        for (int x = 0; x < outW; ++x) {
-            Pixel result = transparent();
-            double sx = static_cast<double>(x);
-            double sy = static_cast<double>(y);
-            if (!p.identityTransform) {
-                // Inverse of forward map out = R(theta)*((s-anchor)*scale) + position.
-                // Solve for source s. R(-theta) = [cos, sin; -sin, cos]. Deterministic;
-                // out-of-bounds => transparent (no edge smear).
-                double dx = x - p.translateX;
-                double dy = y - p.translateY;
-                double rx = p.cosR * dx + p.sinR * dy;
-                double ry = -p.sinR * dx + p.cosR * dy;
-                sx = rx * p.invScaleX + p.anchorX;
-                sy = ry * p.invScaleY + p.anchorY;
+// Content and legacy shadow calculation shared by both direct rendering and
+// shutter accumulation. Keep operation order unchanged for saved animations.
+static Pixel renderContentPixel(const CpuRenderPlan& p, Sampler sampler, void* user,
+                                int x, int y) {
+    Pixel result = transparent();
+    double sx = static_cast<double>(x);
+    double sy = static_cast<double>(y);
+    if (!p.identityTransform) {
+        // Inverse of forward map out = R(theta)*((s-anchor)*scale) + position.
+        // Solve for source s. R(-theta) = [cos, sin; -sin, cos]. Deterministic;
+        // out-of-bounds => transparent (no edge smear).
+        double dx = x - p.translateX;
+        double dy = y - p.translateY;
+        double rx = p.cosR * dx + p.sinR * dy;
+        double ry = -p.sinR * dx + p.cosR * dy;
+        sx = rx * p.invScaleX + p.anchorX;
+        sy = ry * p.invScaleY + p.anchorY;
 
-                if (canSample(p, sx, sy)) {
-                    const int x0 = static_cast<int>(std::floor(sx));
-                    const int y0 = static_cast<int>(std::floor(sy));
-                    const int x1 = x0 + 1;
-                    const int y1 = y0 + 1;
-                    const double fx = sx - x0;
-                    const double fy = sy - y0;
-                    Pixel p00 = (x0 >= 0 && x0 < p.srcW && y0 >= 0 && y0 < p.srcH) ? sampler(user, x0, y0) : transparent();
-                    Pixel p10 = (x1 >= 0 && x1 < p.srcW && y0 >= 0 && y0 < p.srcH) ? sampler(user, x1, y0) : transparent();
-                    Pixel p01 = (x0 >= 0 && x0 < p.srcW && y1 >= 0 && y1 < p.srcH) ? sampler(user, x0, y1) : transparent();
-                    Pixel p11 = (x1 >= 0 && x1 < p.srcW && y1 >= 0 && y1 < p.srcH) ? sampler(user, x1, y1) : transparent();
-                    Pixel top = lerp(p00, p10, fx);
-                    Pixel bot = lerp(p01, p11, fx);
-                    result = lerp(top, bot, fy);
-                }
-            } else if (x >= 0 && x < p.srcW && y >= 0 && y < p.srcH) {
-                result = sampler(user, x, y);
-            }
-
-            // Apply crop and rounded rectangle mask alpha.
-            const double maskAlpha = evalCropMaskAlpha(p, sx, sy);
-            const double effectiveOpacity = p.opacity * maskAlpha;
-
-            // Premultiplied-alpha opacity (handoff 3).
-            result.r *= effectiveOpacity;
-            result.g *= effectiveOpacity;
-            result.b *= effectiveOpacity;
-            result.a *= effectiveOpacity;
-
-            // Composite drop shadow behind content
-            if (p.hasShadow) {
-                double shadowAlphaSum = 0.0;
-                const double shadowPx = static_cast<double>(x) - p.shadowOffsetX;
-                const double shadowPy = static_cast<double>(y) - p.shadowOffsetY;
-                if (p.shadowSoftnessPx <= 0.0) {
-                    shadowAlphaSum = sampleTransformedAlphaAt(p, sampler, user, shadowPx, shadowPy);
-                } else {
-                    const int radius = static_cast<int>(std::clamp(std::ceil(p.shadowSoftnessPx),0.0,5.0));
-                    int sampleCount = 0;
-                    for (int dy = -radius; dy <= radius; ++dy) {
-                        for (int dx = -radius; dx <= radius; ++dx) {
-                            shadowAlphaSum += sampleTransformedAlphaAt(p, sampler, user, shadowPx + dx, shadowPy + dy);
-                            sampleCount++;
-                        }
-                    }
-                    if (sampleCount > 0) shadowAlphaSum /= sampleCount;
-                }
-                const double shadowAlpha = std::clamp(shadowAlphaSum * p.shadowOpacity, 0.0, 1.0);
-                // Porter-Duff Over: result (content) over shadow (black with shadowAlpha)
-                const double invContentA = 1.0 - result.a;
-                result.r += 0.0 * invContentA;
-                result.g += 0.0 * invContentA;
-                result.b += 0.0 * invContentA;
-                result.a += shadowAlpha * invContentA;
-            }
-
-            out[static_cast<size_t>(y) * outW + x] = result;
+        if (canSample(p, sx, sy)) {
+            const int x0 = static_cast<int>(std::floor(sx));
+            const int y0 = static_cast<int>(std::floor(sy));
+            const int x1 = x0 + 1;
+            const int y1 = y0 + 1;
+            const double fx = sx - x0;
+            const double fy = sy - y0;
+            Pixel p00 = (x0 >= 0 && x0 < p.srcW && y0 >= 0 && y0 < p.srcH) ? sampler(user, x0, y0) : transparent();
+            Pixel p10 = (x1 >= 0 && x1 < p.srcW && y0 >= 0 && y0 < p.srcH) ? sampler(user, x1, y0) : transparent();
+            Pixel p01 = (x0 >= 0 && x0 < p.srcW && y1 >= 0 && y1 < p.srcH) ? sampler(user, x0, y1) : transparent();
+            Pixel p11 = (x1 >= 0 && x1 < p.srcW && y1 >= 0 && y1 < p.srcH) ? sampler(user, x1, y1) : transparent();
+            Pixel top = lerp(p00, p10, fx);
+            Pixel bot = lerp(p01, p11, fx);
+            result = lerp(top, bot, fy);
         }
+    } else if (x >= 0 && x < p.srcW && y >= 0 && y < p.srcH) {
+        result = sampler(user, x, y);
     }
+
+    // Apply crop and rounded rectangle mask alpha.
+    const double maskAlpha = evalCropMaskAlpha(p, sx, sy);
+    const double effectiveOpacity = p.opacity * maskAlpha;
+
+    // Premultiplied-alpha opacity (handoff 3).
+    result.r *= effectiveOpacity;
+    result.g *= effectiveOpacity;
+    result.b *= effectiveOpacity;
+    result.a *= effectiveOpacity;
+
+    // Composite drop shadow behind content
+    if (p.hasShadow) {
+        double shadowAlphaSum = 0.0;
+        const double shadowPx = static_cast<double>(x) - p.shadowOffsetX;
+        const double shadowPy = static_cast<double>(y) - p.shadowOffsetY;
+        if (p.shadowSoftnessPx <= 0.0) {
+            shadowAlphaSum = sampleTransformedAlphaAt(p, sampler, user, shadowPx, shadowPy);
+        } else {
+            const int radius = static_cast<int>(std::clamp(std::ceil(p.shadowSoftnessPx),0.0,5.0));
+            int sampleCount = 0;
+            for (int dy = -radius; dy <= radius; ++dy) {
+                for (int dx = -radius; dx <= radius; ++dx) {
+                    shadowAlphaSum += sampleTransformedAlphaAt(p, sampler, user, shadowPx + dx, shadowPy + dy);
+                    sampleCount++;
+                }
+            }
+            if (sampleCount > 0) shadowAlphaSum /= sampleCount;
+        }
+        const double shadowAlpha = std::clamp(shadowAlphaSum * p.shadowOpacity, 0.0, 1.0);
+        // Porter-Duff Over: result (content) over shadow (black with shadowAlpha)
+        const double invContentA = 1.0 - result.a;
+        result.r += 0.0 * invContentA;
+        result.g += 0.0 * invContentA;
+        result.b += 0.0 * invContentA;
+        result.a += shadowAlpha * invContentA;
+    }
+
+    return result;
 }
 
+static inline void storePixel(Pixel& target, const Pixel& value, bool accumulate) {
+    if (accumulate) {
+        target.r += value.r; target.g += value.g;
+        target.b += value.b; target.a += value.a;
+    } else target = value;
+}
+
+static void renderContentRows(const CpuRenderPlan& p, Sampler sampler, void* user,
+            int outW, int firstRow, int endRow, Pixel* out, bool accumulate = false) {
+    for (int y = firstRow; y < endRow; ++y)
+        for (int x = 0; x < outW; ++x)
+            storePixel(out[static_cast<size_t>(y) * outW + x],
+                       renderContentPixel(p, sampler, user, x, y), accumulate);
+}
 
 namespace {
 Pixel over(Pixel front, Pixel back) {
@@ -361,18 +368,18 @@ Pixel strokeAt(const CpuRenderPlan& p,double x,double y) {
 }
 
 bool renderRows(const CpuRenderPlan& p, Sampler sampler, void* user,
-            int outW,int outH,int firstRow,int rowCount,Pixel* out) {
+            int outW,int outH,int firstRow,int rowCount,Pixel* out,bool accumulate) {
     if(outW<=0||outH<=0||!out||!sampler||firstRow<0||firstRow>outH||
        rowCount<0||rowCount>outH-firstRow)return false;
-    if(p.hasGlow&&(firstRow!=0||rowCount!=outH))return false;
+    if(p.hasGlow&&(accumulate||firstRow!=0||rowCount!=outH))return false;
     const int endRow=firstRow+rowCount;
     if(p.srcW<=0||p.srcH<=0||p.fullyTransparent){
-        std::fill(out+static_cast<size_t>(firstRow)*outW,
+        if(!accumulate)std::fill(out+static_cast<size_t>(firstRow)*outW,
                   out+static_cast<size_t>(endRow)*outW,Pixel{});return true;
     }
-    if(!p.hasStroke&&!p.hasGlow){renderContentRows(p,sampler,user,outW,firstRow,endRow,out);return true;}
+    if(!p.hasStroke&&!p.hasGlow){renderContentRows(p,sampler,user,outW,firstRow,endRow,out,accumulate);return true;}
     CpuRenderPlan content=p;content.hasShadow=false;
-    renderContentRows(content,sampler,user,outW,firstRow,endRow,out);
+    if(p.hasGlow)renderContentRows(content,sampler,user,outW,firstRow,endRow,out);
     std::vector<double> glow;
     if(p.hasGlow){
         const int radius=static_cast<int>(std::clamp(std::ceil(p.glowRadiusPx),0.0,
@@ -391,7 +398,8 @@ bool renderRows(const CpuRenderPlan& p, Sampler sampler, void* user,
         const size_t index=static_cast<size_t>(y)*outW+x;
         if(p.hasGlow){double alpha=std::clamp(glow[index]*p.glowAmount,0.0,1.0);background=over({alpha,alpha,alpha,alpha},background);}
         if(p.hasStroke)background=over(strokeAt(p,x,y),background);
-        out[index]=over(out[index],background);
+        const Pixel foreground=p.hasGlow?out[index]:renderContentPixel(content,sampler,user,x,y);
+        storePixel(out[index],over(foreground,background),accumulate);
     }
     return true;
 }

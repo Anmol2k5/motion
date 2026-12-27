@@ -5,6 +5,17 @@
 
 namespace statemotion { namespace host {
 
+// A reversed or time-remapped source can report a negative time step.
+// The shutter covers a positive, centered interval in either direction,
+// and a zero (held frame) or invalid timebase means no temporal interval.
+inline double shutterDurationSeconds(bool enabled, long timeStep, long timeScale,
+                                     double angleDegrees) noexcept {
+    if (!enabled || timeScale <= 0 || !std::isfinite(angleDegrees)) return 0.0;
+    const double angle = std::clamp(angleDegrees, 0.0, 720.0);
+    return std::abs(static_cast<double>(timeStep)) / static_cast<double>(timeScale) * (angle / 360.0);
+}
+
+
 // Convert Premiere clip-local layer timing (PF_InData: current_time, total_time,
 // time_scale; all in the same time_scale units) into the host-independent
 // ProgressInput seconds model. Research 006 verifies current_time/total_time are

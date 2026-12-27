@@ -55,8 +55,16 @@ inline void renderFrame(const FrameRenderInput& input,Sampler sampler,void* user
  // at UHD 8K when motion blur isn't sampling multiple plans.
  cpu::renderParallel(plans.front(),sampler,user,width,height,output,count,options);
  if(valid==1)return;
- std::vector<Pixel> temporary(count);
+ // Allocate a second full-frame image only when a later shutter sample
+ // actually requires a neighborhood glow filter. Ordinary transform, crop,
+ // stroke and shadow samples accumulate directly into the existing sum.
+ std::vector<Pixel> temporary;
  for(size_t sample=1;sample<valid;++sample){
+   if(!plans[sample].hasGlow || plans[sample].fullyTransparent){
+     cpu::renderParallel(plans[sample],sampler,user,width,height,output,count,options,true);
+     continue;
+   }
+   if(temporary.empty())temporary.resize(count);
    cpu::renderParallel(plans[sample],sampler,user,width,height,temporary.data(),count,options);
    for(size_t p=0;p<count;++p){output[p].r+=temporary[p].r;output[p].g+=temporary[p].g;output[p].b+=temporary[p].b;output[p].a+=temporary[p].a;}
  }

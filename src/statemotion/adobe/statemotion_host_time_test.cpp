@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace {
 int g_fail = 0;
@@ -56,6 +57,14 @@ int main() {
         0.0, 0.0, 250.0);
     check(std::abs(mo.manualProgress - 1.0) < 1e-12, "manual >100 clamps to 1");
 
+    check(std::abs(shutterDurationSeconds(true,1001,30000,180)-1001.0/60000.0)<1e-12,"fractional frame shutter duration");
+    check(shutterDurationSeconds(true,-1001,30000,180)==shutterDurationSeconds(true,1001,30000,180),"reverse-time shutter samples positive interval");
+    check(shutterDurationSeconds(true,0,30000,180)==0,"held frame no shutter interval");
+    check(shutterDurationSeconds(true,1,0,180)==0,"invalid time base no shutter interval");
+    check(shutterDurationSeconds(false,1001,30000,180)==0,"disabled shutter");
+    check(shutterDurationSeconds(true,1001,30000,std::numeric_limits<double>::quiet_NaN())==0,"nonfinite shutter angle");
+    check(shutterDurationSeconds(true,1001,30000,720)==2002.0/30000.0,"contract permits 720-degree shutter");
+    check(shutterDurationSeconds(true,1001,30000,1440)==2002.0/30000.0,"out-of-range shutter angle clamped");
     std::printf("\n%s: %d failures\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
     return g_fail ? 1 : 0;
 }
