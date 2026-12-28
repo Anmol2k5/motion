@@ -35,8 +35,8 @@ await unavailable.render(container);assert.match(root.textContent,/Native activa
 const library={favoritePresetIds:[],collectionIds:[],collections:{},recentlyUsed:[]};
 let reads=0;
 await startPanel(container,{
- repo:{init:async()=>{},installBundled:async()=>{},list:async()=>[BUNDLED_PRESETS[0]],getLibrary:()=>library,getWarnings:()=>[]},adapter:{detectSelection:async()=>{reads++;if(reads>1)throw Error('No Premiere selection');return {supported:[],unsupported:[]};}},interaction:{confirm:async()=>confirmed},
+ repo:{init:async()=>{},installBundled:async()=>{},list:async()=>[BUNDLED_PRESETS[0]],getLibrary:()=>library,getWarnings:()=>[]},adapter:{detectSelection:async()=>{reads++;throw Error('No Premiere selection');}},interaction:{confirm:async()=>confirmed},
 } as never);
 await root.querySelector('[data-tab="license"]')!.click();
-assert.equal(reads,1);assert.match(root.textContent,/Native activation helper not connected/);
+assert.equal(reads,0,'opening preset library and license view must not read the native host');assert.match(root.textContent,/Native activation helper not connected/);
 console.log('PASS mounted license UI, no hidden request, masked input, explicit release, stale consent and actual bootstrap routing');

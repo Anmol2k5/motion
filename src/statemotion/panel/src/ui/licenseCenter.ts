@@ -39,7 +39,7 @@ export class LicenseCenterView {
     const online=el('div',{class:'sm-license-actions'},[activate,trial,renew,release]);
     const local=el('div',{class:'sm-license-actions'},[check,restore]);
     section.append(status,label,online,local,
-      el('p',{class:'sm-license-detail',text:'The key is sent only on activation and is never stored in the panel. Activation and renewal are online; verified signed leases can work offline until the shown expiry. Deactivation releases this installation after a server response.'}));
+      el('p',{class:'sm-license-detail',text:'The key is sent only on activation and is never stored in the panel. Activation and renewal are online; verified signed leases can work offline until the shown expiry. Deactivation releases this installation after a server response. Restart Premiere Pro and Media Encoder after activation, restoration, renewal or deactivation to refresh the renderer.'}));
     let confirming=false;
     const repaint=(state:LicenseUiState)=>{
       if(generation!==this.generation)return;

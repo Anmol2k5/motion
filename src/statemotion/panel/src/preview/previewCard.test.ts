@@ -55,3 +55,4 @@ assert.ok(renderPreviewSvg(anchored as any).includes('translate(34 -17)'));
 assert.ok(createMotionSample(anchored as any)(1,1).transform.endsWith('translate(17 -17)'));
 assert.ok(!createMotionSample(anchored as any)(0,0).transform.includes('translate(0 0)'));
 console.log('PASS endpoint and animated schematic thumbnails account for non-center anchor');
+assert.match(renderPreviewSvg(anchored as any),/patternUnits="userSpaceOnUse"/,'transparent thumbnail checker uses SVG rather than unsupported CSS pattern');

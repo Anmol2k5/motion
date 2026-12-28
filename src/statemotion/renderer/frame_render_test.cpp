@@ -37,6 +37,22 @@ int main(){
      std::puts("FAIL threaded shutter sampling");return 1;
    }
  }
+ // Host-provided values drive the one existing keyframeable parameter
+ // on each shutter sample while automatic modes ignore manual samples.
+ FrameRenderInput manual;manual.dimensions={32,16,32,16};
+ manual.a.positionNormX=.1;manual.b.positionNormX=.8;
+ manual.progress.mode=ids::ProgressMode::Manual;manual.progress.manualProgress=.5;
+ manual.shutterSeconds=.4;manual.sampleCount=5;
+ renderFrame(manual,dot,nullptr,32,16,single.data());
+ manual.manualShutterCount=5;
+ manual.manualShutterProgress={.1,.3,.5,.7,.9};
+ renderFrame(manual,dot,nullptr,32,16,blur.data());
+ if(support(blur)<=support(single)){std::puts("FAIL keyframed manual shutter must spread shape");return 1;}
+ auto plans=framePlans(manual);
+ if(plans.size()!=5 || !(plans.front().translateX<plans.back().translateX)){std::puts("FAIL manual sample order");return 1;}
+ manual.progress.mode=ids::ProgressMode::HoldA;
+ plans=framePlans(manual);
+ if(plans.front().translateX!=plans.back().translateX){std::puts("FAIL non-manual progress consumed override");return 1;}
  renderFrame(input,dot,nullptr,0,0,nullptr);
  std::puts("Frame sampling tests passed");
 }

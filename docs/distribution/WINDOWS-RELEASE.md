@@ -1,6 +1,6 @@
 # Windows installation, packaging and release controls
 
-**Status: local engineering candidate, NOT YET HOST CERTIFIED or for sale.** This workflow adds a real Windows native installer script and release packager. It does not create a Windows AEX or a customer CCX without the official Windows/Adobe toolchain. The existing developer ZIP must never be advertised as a Premiere native installer. No release, payment deployment, code signing, or customer distribution has been performed by this workflow.
+**Status: local engineering candidate, NOT YET HOST CERTIFIED or for sale.** See [Windows Setup and signed update catalog](SETUP-AND-UPDATES.md) for the newer local setup front end, exact repair and pinned update verification pipeline. This workflow adds a real Windows native installer script and release packager. It does not create a Windows AEX or a customer CCX without the official Windows/Adobe toolchain. The existing developer ZIP must never be advertised as a Premiere native installer. No release, payment deployment, code signing, or customer distribution has been performed by this workflow.
 
 ## Product identity
 
@@ -65,7 +65,7 @@ Adobe documents UDT packaging and Creative Cloud/UPIA installation. Use UDT's **
    python tools/distribution/release.py verify --directory dist/windows-commercial --trusted-manifest-sha256 $ManifestSha256
    ```
 
-   The `SHA256SUMS.txt` inside an untrusted package does not authenticate its own contents. Use an authenticated publisher channel for the manifest digest/installer publisher pin and separately verify installer signature. Do not advertise or publish until authorized. This workflow deliberately does not publish a `.msi` or `.exe` bootstrapper; the signed PowerShell installer is the implemented distribution entrypoint, and its actual Windows clean-machine use still needs validation. A polished MSI/GUI bootstrap could be added after Windows testing and tool licensing review (Inno Setup requests a commercial license; no purchase is authorized here).
+   The `SHA256SUMS.txt` inside an untrusted package does not authenticate its own contents. Use an authenticated publisher channel for the manifest digest/installer publisher pin and separately verify installer signature. Do not advertise or publish until authorized. The new native setup front end builds an unsigned internal `.exe` against the exact verified package. See [Setup and updates](SETUP-AND-UPDATES.md). Actual Windows clean-machine setup execution, production signing and publication remain gates.
 
 ## Customer installation (DRAFT, use only after commercial verification)
 
@@ -96,7 +96,7 @@ Adobe documents UDT packaging and Creative Cloud/UPIA installation. Use UDT's **
 - If "duplicate/unmanaged StateMotion" is reported, manually locate and back up the older native file with the host closed; leave unrelated plugins untouched. If the installation receipt is inconsistent, contact support and preserve any `.rollback` or `.pending` files. Never delete an unknown file to force the script through.
 - For missing effect: verify target MediaCore folder, SHA-256 and signer, runtime prerequisites, matching actual Premiere version, Adobe host logs. `Get-FileHash` alone is not proof Adobe loaded a plugin. For **AEVideoFilter:11**, save reproducible steps, effect/version/hash, Premiere/Media Encoder version, renderer/format/GPU driver and whether clean install and CPU fallback reproduce; keep footage/project data private and ask before sharing it.
 - Use `-Action Status` to check managed native bytes; use Creative Cloud Desktop to check actual panel status. `-Action Uninstall` removes only the managed AEX and verified ownership receipt, with Adobe hosts closed; it refuses a replaced binary. Remove/disable the panel through Creative Cloud Desktop **Manage Plugins** (user action); Adobe manages the database. Do not delete user licenses/presets/projects through the installer; deactivation is separate via the licensing utility/service. The small installer lock directory may remain. Native-only uninstall does not remove entitlement or release a device seat.
-- Update checking currently supports **offline, verified release-directory comparison**, not automatic network download, auto-install or paid distribution. `python tools/distribution/release.py check-update --directory <verified-commercial-directory> --trusted-manifest-sha256 <trusted-digest> --installed-version <x.y.z>`. A signed update-feed service/customer updater and installer GUI still need release engineering and real Windows validation.
+- Update checking supports **offline, verified release-directory comparison and pinned Ed25519 catalog verification**. No automatic network download, auto-install or paid distribution is implemented. `python tools/distribution/release.py check-update --directory <verified-commercial-directory> --trusted-manifest-sha256 <trusted-digest> --installed-version <x.y.z>`. A production feed service/customer UI updater, signed setup and real Windows validation remain required.
 
 ## Host limitations and acceptance status
 

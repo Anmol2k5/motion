@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import {readFileSync,mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+import {readFileSync,mkdtempSync,writeFileSync,mkdirSync,rmSync,copyFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {internalManifest,LAB_ID} from '../src/statemotion/panel/tools/stage-internal-panel.mjs';
+import {buildPanel,INTERNAL_MARKER} from '../src/statemotion/panel/tools/build-panel.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const manifest=JSON.parse(readFileSync(path.join(root,'src/statemotion/panel/manifest.json')));
 assert.equal(manifest.manifestVersion,5,'Premiere supports manifest schema 5');
 assert.equal(manifest.host.app,'premierepro','Adobe host identifier');
 assert.ok(Array.isArray(manifest.entrypoints));
+assert.equal(manifest.host.minVersion,'26.3.0');
 assert.equal(manifest.requiredPermissions.clipboard,'readAndWrite');
 const {packagePanel}=await import('./package-panel.mjs');
 const temp=mkdtempSync(path.join(tmpdir(),'statemotion-package-'));
@@ -17,5 +20,26 @@ try{
  const fake=path.join(temp,'fake');mkdirSync(path.join(fake,'src/statemotion/panel'),{recursive:true});
  writeFileSync(path.join(fake,'src/statemotion/panel/manifest.json'),JSON.stringify(manifest));
  assert.throws(()=>packagePanel({root:fake,output:path.join(temp,'bad.zip')}),/missing|ENOENT/i);
+ const before=JSON.stringify(manifest),lab=internalManifest(manifest),fakePanel=path.join(fake,'src/statemotion/panel'),fakeDist=path.join(fakePanel,'dist');
+ assert.equal(lab.id,LAB_ID);assert.notEqual(lab.id,manifest.id);assert.notEqual(lab.entrypoints[0].id,manifest.entrypoints[0].id);
+ assert.equal(lab.host.minVersion,'26.0.2');assert.equal(lab.manifestVersion,5);assert.equal(JSON.stringify(manifest),before);
+ assert.equal(lab.requiredPermissions.enableAddon,undefined);assert.equal(lab.requiredPermissions.network,undefined);
+ assert.throws(()=>internalManifest({...manifest,host:{app:'premierepro',minVersion:'26.0.2'}}),/Unexpected production manifest/);
+ assert.throws(()=>internalManifest({...manifest,requiredPermissions:{...manifest.requiredPermissions,network:{domains:'all'}}}),/Unexpected production manifest/);
+ await assert.rejects(()=>buildPanel({profile:'internal-2602'}),/cannot overwrite/);
+ await buildPanel({outDir:fakeDist,profile:'internal-2602'});
+ assert.match(readFileSync(path.join(fakeDist,'main.js'),'utf8'),new RegExp(INTERNAL_MARKER));
+ copyFileSync(path.join(root,'src/statemotion/panel/index.html'),path.join(fakePanel,'index.html'));
+ writeFileSync(path.join(fakePanel,'manifest.json'),JSON.stringify(lab));
+ assert.throws(()=>packagePanel({root:fake,output:path.join(temp,'lab.zip')}),/Refuse internal\/unsupported manifest/);
+ writeFileSync(path.join(fakePanel,'manifest.json'),JSON.stringify(manifest));
+ assert.throws(()=>packagePanel({root:fake,output:path.join(temp,'mislabeled.zip')}),/Refuse internal or unknown panel bundle profile/);
+ const forged=JSON.parse(readFileSync(path.join(fakeDist,'bundle-profile.json'),'utf8'));forged.profile='standard-263';
+ writeFileSync(path.join(fakeDist,'bundle-profile.json'),JSON.stringify(forged));
+ assert.throws(()=>packagePanel({root:fake,output:path.join(temp,'forged.zip')}),/Refuse embedded internal QA marker/);
+ copyFileSync(path.join(root,'src/statemotion/panel/dist/main.js'),path.join(fakeDist,'main.js'));
+ copyFileSync(path.join(root,'src/statemotion/panel/dist/main.css'),path.join(fakeDist,'main.css'));
+ // A production-looking manifest/JS must still match its own generated receipt.
+ assert.throws(()=>packagePanel({root:fake,output:path.join(temp,'changed.zip')}),/profile receipt mismatch/);
 }finally{rmSync(temp,{recursive:true,force:true});}
-console.log('PASS manifest contract, deterministic archive, references and missing-asset failure');
+console.log('PASS manifest contract, deterministic archive, references, missing-asset failure and forbidden lab staging promotion');

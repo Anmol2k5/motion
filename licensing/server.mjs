@@ -32,12 +32,15 @@ export function configFromEnvironment(env) {
   const host = env.SM_LICENSE_HOST ?? '127.0.0.1';
   const loopback = ['127.0.0.1', '::1'].includes(host);
   const port = integer(env, 'SM_LICENSE_PORT', 8280);
+  const enableLocalPages=env.SM_LICENSE_LOCAL_PAGES==='true';
+  if (env.SM_LICENSE_LOCAL_PAGES!==undefined&&!['true','false'].includes(env.SM_LICENSE_LOCAL_PAGES)) throw new Error('Invalid local pages setting');
   if (port < 1 || port > 65535) throw new Error('Invalid port');
   let tls = null;
   if (env.SM_LICENSE_TLS_KEY || env.SM_LICENSE_TLS_CERT) {
     tls = { key: sensitiveFile(required(env, 'SM_LICENSE_TLS_KEY')), cert: readFileSync(required(env, 'SM_LICENSE_TLS_CERT')) };
   }
   const trustedProxy = env.SM_LICENSE_TRUSTED_PROXY_IP || null;
+  if(enableLocalPages&&(production||!loopback||tls||trustedProxy))throw new Error('Local development pages require direct loopback HTTP with no proxy');
   // Plain HTTP is development-only or behind an explicitly configured loopback reverse proxy.
   if (!tls && (!loopback || (production && (!trustedProxy || !['127.0.0.1','::1'].includes(trustedProxy))))) {
     throw new Error('Use HTTPS or a trusted loopback TLS reverse proxy in production');
@@ -55,6 +58,7 @@ export function configFromEnvironment(env) {
     const testMode = env.SM_LICENSE_LEMON_TEST_MODE;
     if (!['true','false'].includes(testMode)) throw new Error('Select explicit Lemon Squeezy test/live mode');
     if (production && testMode === 'true') throw new Error('Do not enable Lemon Squeezy test mode in production');
+    if (enableLocalPages && testMode!=='true') throw new Error('Local pages only support test-mode payments');
     config.payments = {
       storeId: integer(env, 'SM_LICENSE_LEMON_STORE_ID', undefined),
       variantId: integer(env, 'SM_LICENSE_LEMON_VARIANT_ID', undefined),
@@ -64,7 +68,7 @@ export function configFromEnvironment(env) {
     };
   }
   const dbFile = resolve(required(env, 'SM_LICENSE_DB'));
-  return { host, port, tls, trustedProxy, dbFile, signing, keySeed: Buffer.from(seed, 'hex'), adminToken, config };
+  return { host, port, tls, trustedProxy, enableLocalPages, dbFile, signing, keySeed: Buffer.from(seed, 'hex'), adminToken, config };
 }
 
 function start() {
@@ -81,7 +85,7 @@ function start() {
   const db = openDatabase(c.dbFile);
   const store = createStore({ db, signing: c.signing, keySeed: c.keySeed, config: c.config });
   const server = createLicenseServer({ store, adminToken: c.adminToken, tls: c.tls,
-    trustedProxy: c.trustedProxy, onInternalError: code => console.error(code) });
+    trustedProxy: c.trustedProxy, enableLocalPages:c.enableLocalPages, onInternalError: code => console.error(code) });
   server.once('error',()=>{ console.error('StateMotion licensing listener failed'); db.close(); process.exitCode=1; });
   server.listen(c.port, c.host, () => console.log('StateMotion licensing server ready'));
   const shutdown = () => server.close(() => { db.close(); process.exit(0); });

@@ -43,9 +43,12 @@ export function verifyDevelopment(){
  check('native-build-runner-tests',process.execPath,['tools/build-native.test.mjs']);
  check('generation-commands',process.execPath,['tools/generation-commands.test.mjs']);
  check('host-acceptance-evidence-contract',process.execPath,['qa/host-acceptance.test.mjs']);
- check('licensing-backend-tests',process.execPath,['--test','licensing/tests/service.test.mjs']);
+ const licenseSuites=readdirSync(path.join(root,'licensing/tests')).filter(n=>n.endsWith('.test.mjs')).sort().map(n=>path.join('licensing/tests',n));
+ if(!licenseSuites.length)throw Error('No licensing tests discovered');
+ check('licensing-backend-tests',process.execPath,['--test',...licenseSuites]);
  check('native-offline-license-tests',process.execPath,['licensing/scripts/test-native.mjs']);
- check('distribution-policy-tests',process.env.PYTHON||'python3',['-B','tools/distribution/test_release.py','PolicyTests','-v']);
+ check('legacy-contract-and-host-comparison',process.env.PYTHON||'python3',['-B','-m','unittest','discover','-s','qa','-p','test_*.py','-v']);
+ check('distribution-policy-tests',process.env.PYTHON||'python3',['-B','-m','unittest','discover','-s','tools/distribution','-v']);
  const project=readFileSync(path.join(root,'src/statemotion/adobe/statemotion_effect.vcxproj'),'utf8');
  const sources=[...project.matchAll(/<ClCompile Include="([^"]+)"/g)].map(match=>match[1]);
  if(new Set(sources).size!==sources.length)throw Error('Duplicate native MSBuild source entries');

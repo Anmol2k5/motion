@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import {createSequenceNavigation} from './sequenceNavigation.ts';
 import {installDom,TestElement} from '../testing/dom.ts';
 import {livePreview} from '../ui/livePreview.ts';
-let seconds=2,end=10,dispatched=0,fail=false,wrong=false,activeId='sequence-A';
+let seconds=2,end=10,dispatched=0,fail=false,wrong=false,activeId='sequence-A',projectId='project-A';
 const seq={ get guid(){return activeId;},getEndTime:async()=>({seconds:end}),getPlayerPosition:async()=>({seconds}),getTimebase:async()=> 'frame',
  setPlayerPosition:async(time:{seconds:number})=>{dispatched++;if(fail)return false;if(!wrong)seconds=time.seconds;return true;}};
-const nav=createSequenceNavigation({Project:{getActiveProject:async()=>({getActiveSequence:async()=>seq})},TickTime:{createWithTicks:()=>({seconds:1/30}),createWithSeconds:(seconds:number)=>({seconds})}} as never)!;
+const nav=createSequenceNavigation({Project:{getActiveProject:async()=>({guid:projectId,getActiveSequence:async()=>seq})},TickTime:{createWithTicks:()=>({seconds:1/30}),createWithSeconds:(seconds:number)=>({seconds})}} as never)!;
 const initial=await nav.read();assert.equal(initial.positionSeconds,2);
 assert.equal((await nav.seek(initial,.5,()=>true)).positionSeconds,5);assert.equal(dispatched,1);
 activeId='sequence-B';await assert.rejects(nav.seek(initial,.6,()=>true),/changed/);assert.equal(dispatched,1);activeId='sequence-A';
+projectId='project-B';await assert.rejects(nav.seek(initial,.6,()=>true),/changed/);assert.equal(dispatched,1);projectId='project-A';
 end=12;await assert.rejects(nav.seek(initial,.5,()=>true),/changed/);end=10;
 await assert.rejects(nav.seek(initial,.6,()=>false),/cancelled/);assert.equal(dispatched,1);
 wrong=true;await assert.rejects(nav.seek(initial,.9,()=>true),/not verified/);wrong=false;

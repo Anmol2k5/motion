@@ -83,7 +83,7 @@ private:
 // convert errors in the sampler into a successful frame.
 inline RenderReceipt renderParallel(const CpuRenderPlan& p, Sampler sampler,
         void* user, int width, int height, Pixel* output, std::size_t capacity,
-        const RenderOptions& options = {}) {
+        const RenderOptions& options = {}, bool accumulate = false) {
     if (width <= 0 || height <= 0) return {};
     // Existing serial renderer indexes some buffers using int. Reject larger
     // frames rather than forwarding dimensions that could overflow.
@@ -93,12 +93,13 @@ inline RenderReceipt renderParallel(const CpuRenderPlan& p, Sampler sampler,
     if (!output || capacity < pixels)
         throw std::invalid_argument("StateMotion CPU output buffer too small");
     if (p.srcW <= 0 || p.srcH <= 0 || p.fullyTransparent) {
-        std::fill(output,output+pixels,Pixel{});
+        if(!accumulate)std::fill(output,output+pixels,Pixel{});
         return {Execution::SerialSmall, 1};
     }
+    if (accumulate && p.hasGlow) throw std::invalid_argument("StateMotion glow needs separate scratch");
     if (!sampler) throw std::invalid_argument("StateMotion CPU sampler is null");
     const auto serial = [&](Execution reason) {
-        if (!renderRows(p, sampler, user, width, height, 0, height, output))
+        if (!renderRows(p, sampler, user, width, height, 0, height, output, accumulate))
             throw std::invalid_argument("StateMotion CPU frame rejected");
         return RenderReceipt{reason, 1};
     };
@@ -140,7 +141,7 @@ inline RenderReceipt renderParallel(const CpuRenderPlan& p, Sampler sampler,
                 // Absolute coordinates are identical to the serial path:
                 // no offsetting/reassociating geometry at stripe boundaries.
                 const int firstRow=static_cast<int>(begin);
-                if (!renderRows(p,sampler,user,width,height,firstRow,end-firstRow,output))
+                if (!renderRows(p,sampler,user,width,height,firstRow,end-firstRow,output,accumulate))
                     throw std::invalid_argument("StateMotion CPU row range rejected");
             }
         } catch (...) {

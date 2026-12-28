@@ -25,6 +25,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 MATCH_NAME = 'AE.io.github.anmol2k5.statemotion.effect'
 PANEL_ID = 'io.github.anmol2k5.statemotion.panel'
+HYBRID_ADDON = 'addons/win/x64/statemotion-license.uxpaddon'
+HYBRID_NAME = 'statemotion-license.uxpaddon'
 MAX_FILE = 128 * 1024 * 1024
 MAX_ARCHIVE = 256 * 1024 * 1024
 SHA = re.compile(r'^[0-9a-f]{64}$')
@@ -53,7 +55,7 @@ SYSTEM_IMPORTS = {'advapi32.dll','bcrypt.dll','crypt32.dll','cryptbase.dll','gdi
                   'user32.dll','userenv.dll','ucrtbase.dll','version.dll','winhttp.dll',
                   'wininet.dll','winmm.dll','wldap32.dll','ws2_32.dll','normaliz.dll',
                   'iphlpapi.dll','psapi.dll','dbghelp.dll','comdlg32.dll','comctl32.dll',
-                  'rpcrt4.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll',
+                  'rpcrt4.dll','wintrust.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll',
                   'msvcp140_atomic_wait.dll','msvcp140_codecvt_ids.dll',
                   'vcruntime140.dll','vcruntime140_1.dll','concrt140.dll','bcryptprimitives.dll'}
 
@@ -170,12 +172,12 @@ def safe_zip(blob: bytes) -> dict[str, bytes]:
     return entries
 
 
-def panel_identity(entries, expected):
+def panel_identity(entries, expected, *, hybrid=False):
     if 'manifest.json' not in entries:
         fail('CCX/ZIP must contain manifest.json at its root')
     manifest = load_json(entries['manifest.json'])
     host = manifest.get('host')
-    if (manifest.get('manifestVersion') != 5 or manifest.get('id') != PANEL_ID or
+    if (manifest.get('manifestVersion') != (6 if hybrid else 5) or manifest.get('id') != PANEL_ID or
             not isinstance(host, dict) or host.get('app') != 'premierepro' or
             not isinstance(manifest.get('version'), str) or not VERSION.fullmatch(manifest['version']) or
             manifest.get('version') != expected.get('version') or host != expected.get('host') or
@@ -183,6 +185,9 @@ def panel_identity(entries, expected):
         fail('Wrong StateMotion Premiere panel ID, host, schema, or version')
     if manifest != expected:
         fail('Panel manifest differs from current source; package using the matching checkout')
+    add_files = [name for name in entries if name.casefold().startswith('addons/')]
+    if add_files != ([HYBRID_ADDON] if hybrid else []):
+        fail('Unexpected native addon inventory')
     main = manifest.get('main')
     if not isinstance(main, str) or not entries.get(main) or not entries.get('dist/main.js') or not entries.get('dist/main.css'):
         fail('Panel payload missing executable entry assets')
@@ -193,9 +198,9 @@ def file_map(entries):
     return {name: {'sha256': sha(data), 'bytes': len(data)} for name, data in sorted(entries.items())}
 
 
-def validate_panel(blob, expected, receipt):
+def validate_panel(blob, expected, receipt, *, hybrid=False):
     entries = safe_zip(blob)
-    identity = panel_identity(entries, expected)
+    identity = panel_identity(entries, expected, hybrid=hybrid)
     expected_files = expect_dict(receipt.get('files'), 'panel receipt files')
     if not expected_files or file_map(entries) != expected_files:
         missing = set(expected_files) - set(entries)
@@ -363,6 +368,114 @@ def validate_activation(original, distributable, evidence, source_info, pins):
     return signed, modules
 
 
+def hybrid_manifest(base, origin):
+    # Derive the exact v6 manifest from the reviewed checkout, not from the CCX.
+    base = expect_dict(base, 'base panel manifest')
+    host = expect_dict(base.get('host'), 'base panel host')
+    permissions = expect_dict(base.get('requiredPermissions'), 'base panel permissions')
+    if base.get('manifestVersion') != 5 or base.get('id') != PANEL_ID or host.get('app') != 'premierepro' or not VERSION.fullmatch(str(host.get('minVersion',''))):
+        fail('Invalid hybrid baseline panel manifest')
+    if tuple(map(int,host['minVersion'].split('.'))) < (26,2,0):
+        fail('Hybrid panel requires Premiere 26.2 or newer')
+    if any(key in permissions for key in ('network','enableAddon')) or 'addon' in base:
+        fail('Unexpected addon or network permissions in original v5 panel')
+    if not isinstance(origin,str) or not re.fullmatch(r'https://[A-Za-z0-9.-]{1,253}',origin) or '..' in origin or '.' not in origin[8:] or origin[8:].startswith('.') or origin.endswith('.'):
+        fail('Hybrid licensing requires an exact dedicated HTTPS origin')
+    return {**base,'manifestVersion':6,'addon':{'name':HYBRID_NAME},
+            'requiredPermissions':{**permissions,'enableAddon':True,'network':{'domains':[origin]}}}
+
+
+def pe_export_names(data):
+    image,_ = pe_image(data)
+    pe=struct.unpack_from('<I',image,60)[0]; start=pe+24
+    sections=struct.unpack_from('<H',image,pe+6)[0]; opt=struct.unpack_from('<H',image,pe+20)[0]
+    offset=start+opt
+    ranges=[]
+    for i in range(sections):
+        _,va,size,raw=struct.unpack_from('<IIII',image,offset+40*i+8)
+        ranges.append((va,size,raw))
+    def lookup(rva,size):
+        found=[(raw+rva-va,n-(rva-va)) for va,n,raw in ranges if n and va<=rva and rva-va+size<=n]
+        if len(found)!=1: fail('Invalid addon export RVA')
+        return found[0]
+    rva,length=struct.unpack_from('<II',image,start+112)
+    if not rva or length<40: fail('Native addon exports are absent')
+    directory,_=lookup(rva,40)
+    functions,count,names=struct.unpack_from('<I I 4x I',image,directory+20)
+    if not 1<=count<=min(functions,4096): fail('Invalid native addon named export count')
+    names_offset,_=lookup(names,count*4)
+    output=[]
+    for i in range(count):
+        pos,remaining=lookup(struct.unpack_from('<I',image,names_offset+4*i)[0],1)
+        end=image.find(b'\0',pos,pos+min(remaining,1024))
+        if end<0: fail('Invalid addon export name')
+        output.append(image[pos:end].decode('ascii'))
+    if len(set(output))!=len(output): fail('Duplicate native addon exports')
+    return sorted(output)
+
+
+def addon_exports(blob):
+    names=pe_export_names(blob)
+    if not any(re.search(r'uxp.{0,30}addon|addon.{0,30}init',name,re.I) for name in names):
+        fail('Native addon SDK init export is missing')
+    return names
+
+
+def validate_hybrid_panel(panel, base, stage_blob, addon_blob, original, udt_blob, source_info, contract, publisher, *, commercial=False):
+    stage=expect_dict(load_json(stage_blob),'hybrid stage receipt')
+    receipt=expect_dict(load_json(addon_blob),'addon build receipt')
+    udt=expect_dict(load_json(udt_blob),'UDT packaging attestation')
+    if (receipt.get('schema') != 1 or receipt.get('kind') != 'stateMotion-uxp-license-addon' or receipt.get('licenseProfile') != 'commercial' or
+            receipt.get('sourceCommit') != source_info['commit'] or receipt.get('sourceDirty') is not False or receipt.get('target')!='windows-x64' or
+            receipt.get('name') != HYBRID_NAME or receipt.get('hostCertified') is not False or receipt.get('udtPackaged') is not False or receipt.get('sha256')!=sha(original)):
+        fail('Hybrid addon receipt is failed, stale, mismatched or not actual Windows commercial addon output')
+    pins={name:require_sha(receipt.get(name),name) for name in ('publicKeyPinSha256','cryptoLibSha256')}
+    sdk=expect_dict(receipt.get('sdkHeaderSha256'),'official SDK header evidence')
+    if set(sdk)!={'UxpAddon.h','UxpAddonShared.h','UxpAddonTypes.h'}: fail('Incomplete official addon SDK header evidence')
+    for name,digest in sdk.items(): require_sha(digest,name)
+    origin=receipt.get('apiBase'); expected=hybrid_manifest(base,origin)
+    if (stage.get('schema') != 1 or stage.get('kind')!='hybrid-panel-staging' or stage.get('sourceCommit')!=source_info['commit'] or
+            stage.get('target')!='windows-x64' or stage.get('addonReceiptSha256')!=sha(addon_blob) or
+            stage.get('addonOriginalSha256')!=sha(original) or stage.get('hostCertified') is not False or stage.get('udtPackaged') is not False):
+        fail('Hybrid staging does not match the official addon receipt and frozen source')
+    info=validate_panel(panel,expected,stage,hybrid=True)
+    entries=safe_zip(panel); addon=entries[HYBRID_ADDON]
+    if stage.get('addonSha256')!=sha(addon): fail('Staged addon does not match packaged addon')
+    normalized,orig_signed=pe_image(original)
+    shipped,actual_signed=pe_image(addon)
+    if orig_signed or (original!=addon and (not actual_signed or shipped not in (normalized,normalized+b'\0'*((-len(normalized))%8)))):
+        fail('Hybrid addon differs from original beyond independently verified signing changes')
+    if stage.get('addonSigned') is not actual_signed or stage.get('publisherThumbprint')!=publisher:
+        fail('Hybrid stage signer does not match release publisher')
+    if (commercial or publisher) and (not actual_signed or not publisher): fail('Signed release requires the signed hybrid addon')
+    if actual_signed and not publisher: fail('Signed addon requires an independently supplied publisher')
+    imports=require_resolvable_imports(addon)
+    declared=receipt.get('imports')
+    if not isinstance(declared,list) or any(not isinstance(i,str) for i in declared) or imports!=sorted({i.lower() for i in declared}):
+        fail('Hybrid addon imports differ from actual build receipt')
+    exports=addon_exports(addon)
+    if publisher: verify_embedded_authenticode(addon,publisher)
+    if (udt.get('kind')!='actual-adobe-udt-package' or udt.get('sourceCommit')!=source_info['commit'] or udt.get('sourceDirty') is not False or
+            udt.get('stageReceiptSha256')!=sha(stage_blob) or udt.get('ccxSha256')!=sha(panel) or udt.get('addonSha256')!=sha(addon) or
+            any(not isinstance(udt.get(k),str) or not udt[k].strip() for k in ('operator','evidence'))):
+        fail('Actual Adobe UDT operator attestation for these exact stage and CCX bytes is required')
+    return info,{'kind':'hybrid-udt-package','source':source_info,'contract':contract,'panel':info,'files':file_map(entries),
+                 'baseManifest':base,'licensing':pins,'apiBase':origin,'sdkHeaderSha256':sdk,
+                 'addonOriginalSha256':sha(original),'addonSha256':sha(addon),'addonSigned':actual_signed,'addonImports':imports,'addonExports':exports,
+                 'privateStageReceiptSha256':sha(stage_blob),'privateAddonReceiptSha256':sha(addon_blob),'privateUdtReceiptSha256':sha(udt_blob),
+                 'udtPackaged':True,'hostCertified':False}
+
+
+def verify_embedded_authenticode(addon, publisher):
+    # Windows SIP selection may depend on a recognized PE file extension; the
+    # temp .dll is exactly the same byte sequence as the packaged .uxpaddon.
+    with tempfile.TemporaryDirectory(prefix='statemotion-addon-signature-') as t:
+        path=Path(t)/'statemotion-license.dll'
+        path.write_bytes(addon)
+        verify_authenticode(path,publisher)
+        if read_file(path)!=addon: fail('Hybrid addon changed during signature verification')
+
+
 def installer_source(data: bytes):
     if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
         script = data.decode('utf-16')
@@ -465,14 +578,25 @@ def assemble(args):
     panel_manifest = get_panel_manifest(root)
     panel_receipt_blob = read_file(args.panel_evidence)
     receipt = expect_dict(load_json(panel_receipt_blob), 'panel build evidence')
-    if receipt.get('kind') != 'fresh-lockfile-panel-build' or receipt.get('source') != source_info or receipt.get('contract') != contract:
-        fail('Panel build evidence is missing, stale, or mismatched')
     if args.panel.suffix.lower() != '.ccx':
         fail('Supply the actual UDT-generated .ccx package, not the development ZIP')
     panel = read_file(args.panel, MAX_ARCHIVE)
-    panel_info = validate_panel(panel, panel_manifest, receipt)
-    if receipt.get('panel') != panel_info:
-        fail('Panel provenance identity mismatch')
+    hybrid = bool(args.hybrid_panel)
+    hybrid_args = (args.hybrid_addon_original,args.hybrid_addon_evidence,args.udt_evidence)
+    if hybrid:
+        if not all(hybrid_args): fail('Explicit hybrid mode requires original addon, its receipt and actual UDT packaging evidence')
+        panel_info, public_panel_receipt = validate_hybrid_panel(panel,panel_manifest,panel_receipt_blob,
+            read_file(args.hybrid_addon_evidence),read_file(args.hybrid_addon_original),read_file(args.udt_evidence),
+            source_info,contract,args.publisher_thumbprint.upper() if args.publisher_thumbprint else None,commercial=args.channel=='commercial')
+    else:
+        if any(hybrid_args): fail('Hybrid inputs require explicit --hybrid-panel')
+        if receipt.get('kind') != 'fresh-lockfile-panel-build' or receipt.get('source') != source_info or receipt.get('contract') != contract:
+            fail('Panel build evidence is missing, stale, or mismatched')
+        panel_info = validate_panel(panel, panel_manifest, receipt)
+        if receipt.get('panel') != panel_info:
+            fail('Panel provenance identity mismatch')
+        public_panel_receipt={'kind':'fresh-lockfile-panel-build','source':source_info,'contract':contract,'panel':panel_info,
+                              'files':receipt['files'],'privatePanelReceiptSha256':sha(panel_receipt_blob)}
     native_receipt_blob = read_file(args.native_evidence)
     native_evidence = expect_dict(load_json(native_receipt_blob), 'native build evidence')
     native_original = read_file(args.native_original)
@@ -501,11 +625,10 @@ def assemble(args):
                              'originalNativeSha256': sha(native_original), 'releaseNativeSha256':sha(native),
                              'privateBuildReceiptSha256':sha(native_receipt_blob),
                              'status':'built', 'platform':'x64', 'configuration':'Release',
-                             'licenseProfile':native_evidence.get('licenseProfile','development'),'componentVersion':native_version}
+                             'licenseProfile':native_evidence.get('licenseProfile','development'),'componentVersion':native_version,
+                             'imports':pe_imports(native)}
     files = {'native': native, 'panel': panel, 'installer': installer,
-             'panelEvidence': json_bytes({'kind':'fresh-lockfile-panel-build','source':source_info,
-                                          'contract':contract,'panel':panel_info,'files':receipt['files'],
-                                          'privatePanelReceiptSha256':sha(panel_receipt_blob)}),
+             'panelEvidence': json_bytes(public_panel_receipt),
              'nativeEvidence': json_bytes(public_native_receipt)}
     signer = None
     profile = public_native_receipt['licenseProfile']
@@ -514,8 +637,8 @@ def assemble(args):
         fail('Commercial package requires a signed AEX, publisher pin and real host certification')
     if profile not in ('development','commercial'):
         fail('Unknown native licensing profile')
-    if args.channel == 'commercial' and profile != 'commercial':
-        fail('Commercial packaging requires a native commercial licensing build, not development')
+    if (args.channel == 'commercial' or hybrid) and profile != 'commercial':
+        fail('Commercial/hybrid packaging requires a native commercial licensing build, not development')
     if profile == 'commercial':
         pins = licensing_identity(native_evidence)
         public_native_receipt['licensing'] = pins
@@ -530,6 +653,8 @@ def assemble(args):
         activation_receipt = read_file(args.activation_evidence)
         activation_evidence = expect_dict(load_json(activation_receipt),'activation build receipt')
         activation_signed, imports = validate_activation(activation_original,activation_blob,activation_evidence,source_info,pins)
+        if hybrid and (public_panel_receipt['licensing']!=pins or public_panel_receipt['apiBase']!=activation_evidence['apiBase']):
+            fail('Hybrid addon, native effect and activation utility must use matching trust pins, crypto and origin')
         files['activation'] = activation_blob
         files['activationEvidence'] = json_bytes({'kind':'release-activation-provenance','source':source_info,'contract':contract,
                                                  'licenseProfile':'commercial','licensing':pins,'imports':imports,
@@ -574,7 +699,7 @@ def assemble(args):
                                            'gates':{gate:'PASS' for gate in HOST_GATES},
                                            'privateHostReceiptSha256':sha(host_blob)})
     manifest = {'schemaVersion':1, 'product':'StateMotion', 'effectMatchName':MATCH_NAME,
-                'target':'windows-x64', 'channel':args.channel, 'licenseProfile':profile, 'version':version, 'panelVersion':panel_info['version'], 'nativeComponentVersion':native_version,
+                'target':'windows-x64', 'channel':args.channel, 'licenseProfile':profile, 'panelProfile':'hybrid' if hybrid else 'standard', 'version':version, 'panelVersion':panel_info['version'], 'nativeComponentVersion':native_version,
                 'minimumPremiere':panel_info['minimumPremiere'], 'panelId':PANEL_ID,
                 'source':source_info, 'contract':contract, 'publisherThumbprint':signer,
                 'hostValidation': 'operator-certified' if args.channel == 'commercial' else 'NOT_YET_TESTED',
@@ -588,7 +713,7 @@ def assemble(args):
         for kind,data in files.items():
             (staging / ARTIFACT_FILES[kind]).write_bytes(data)
         (staging / 'release.json').write_bytes(manifest_blob)
-        (staging / 'SHA256SUMS.txt').write_text(''.join(f'{sha(data)}  {ARTIFACT_FILES[kind]}\n' for kind,data in sorted(files.items())) + f'{sha(manifest_blob)}  release.json\n', encoding='ascii')
+        (staging / 'SHA256SUMS.txt').write_bytes(manifest_sums(manifest, manifest_blob))
         verify_directory(staging, sha(manifest_blob))
         if output.exists() or output.is_symlink():
             fail('Output already exists; choose a new directory')
@@ -600,7 +725,22 @@ def assemble(args):
             'hostValidation':manifest['hostValidation']}
 
 
+def manifest_sums(manifest, manifest_bytes):
+    return (''.join(f"{record['sha256']}  {record['file']}\n" for _, record in sorted(manifest['artifacts'].items())) +
+            f'{sha(manifest_bytes)}  release.json\n').encode('ascii')
+
+
+def verify_sums(blob, manifest, manifest_bytes):
+    # Legacy Windows packs used text-mode writes (CRLF). New releases always
+    # write LF. Both encodings are byte-exact checks, not free-form normalization.
+    expected = manifest_sums(manifest, manifest_bytes)
+    if blob not in (expected, expected.replace(b'\n', b'\r\n')):
+        fail('Release checksum sidecar differs from the manifest')
+
+
 def verify_directory(directory: Path, expected: str):
+    if directory.is_symlink() or not directory.is_dir():
+        fail('Expected a regular verified release directory')
     manifest_bytes = read_file(directory/'release.json')
     if sha(manifest_bytes) != require_sha(expected, 'trusted release manifest'):
         fail('Release manifest SHA-256 mismatch')
@@ -620,6 +760,10 @@ def verify_directory(directory: Path, expected: str):
     require_sha(contract.get('sha256'),'manifest contract')
     if manifest.get('licenseProfile') not in ('development','commercial'):
         fail('Invalid native build licensing profile')
+    panel_profile=manifest.get('panelProfile','standard')
+    if panel_profile not in ('standard','hybrid') or (panel_profile=='hybrid' and manifest['licenseProfile']!='commercial'):
+        fail('Unknown or unlicensed panel profile')
+    hybrid=panel_profile=='hybrid'
     if manifest['channel'] == 'commercial':
         if manifest.get('licenseProfile') != 'commercial' or manifest.get('hostValidation') != 'operator-certified' or not THUMBPRINT.fullmatch(str(manifest.get('publisherThumbprint',''))):
             fail('Commercial manifest is missing signed provenance')
@@ -640,6 +784,10 @@ def verify_directory(directory: Path, expected: str):
         if record != artifact(data, record['file']):
             fail('Artifact checksum/length mismatch: ' + kind)
         verified[kind] = data
+    expected_files = {'release.json', 'SHA256SUMS.txt', *(v['file'] for v in artifacts.values())}
+    if set(item.name for item in directory.iterdir()) != expected_files:
+        fail('Release directory has missing or unapproved files')
+    verify_sums(read_file(directory/'SHA256SUMS.txt'), manifest, manifest_bytes)
     _, signed = pe_image(verified['native'])
     native_receipt = expect_dict(load_json(verified['nativeEvidence']), 'release native provenance')
     panel_receipt = expect_dict(load_json(verified['panelEvidence']), 'release panel provenance')
@@ -649,9 +797,28 @@ def verify_directory(directory: Path, expected: str):
         fail('Panel provenance inconsistent with release')
     entries = safe_zip(verified['panel'])
     panel_doc = load_json(entries.get('manifest.json', b'{}'))
-    info = validate_panel(verified['panel'], panel_doc, panel_receipt)
+    if hybrid:
+        if panel_receipt.get('kind')!='hybrid-udt-package' or panel_receipt.get('udtPackaged') is not True or panel_receipt.get('hostCertified') is not False:
+            fail('Hybrid panel requires exact UDT staging provenance')
+        expected=hybrid_manifest(panel_receipt.get('baseManifest'),panel_receipt.get('apiBase'))
+        info=validate_panel(verified['panel'],expected,panel_receipt,hybrid=True)
+        addon=entries[HYBRID_ADDON]; _,addon_signed=pe_image(addon)
+        if panel_receipt.get('addonSha256')!=sha(addon) or panel_receipt.get('addonSigned') is not addon_signed or panel_receipt.get('addonImports')!=require_resolvable_imports(addon) or panel_receipt.get('addonExports')!=addon_exports(addon):
+            fail('Hybrid addon bytes, architecture/exports, imports or signature state disagree with provenance')
+        original_hash=require_sha(panel_receipt.get('addonOriginalSha256'),'original addon')
+        if ((original_hash==sha(addon))==addon_signed or bool(manifest.get('publisherThumbprint'))!=addon_signed):
+            fail('Hybrid addon signing lineage conflicts with release publisher state')
+        for key in ('privateStageReceiptSha256','privateAddonReceiptSha256','privateUdtReceiptSha256'): require_sha(panel_receipt.get(key),key)
+        sdk=expect_dict(panel_receipt.get('sdkHeaderSha256'),'addon SDK evidence')
+        if set(sdk)!={'UxpAddon.h','UxpAddonShared.h','UxpAddonTypes.h'}: fail('Missing addon SDK evidence')
+        for key,digest in sdk.items(): require_sha(digest,key)
+    else:
+        if panel_receipt.get('kind')!='fresh-lockfile-panel-build': fail('Standard panel requires original v5 build provenance')
+        info = validate_panel(verified['panel'], panel_doc, panel_receipt)
     if info != panel_receipt.get('panel') or info['version'] != manifest['panelVersion'] or info['minimumPremiere'] != manifest['minimumPremiere']:
         fail('Panel identity inconsistent with release')
+    if native_receipt.get('imports') is not None and native_receipt['imports'] != pe_imports(verified['native']):
+        fail('Native import manifest inconsistent with release')
     if manifest['licenseProfile'] == 'commercial':
         pins = licensing_identity(native_receipt)
         if native_receipt.get('imports') != require_resolvable_imports(verified['native']):
@@ -664,6 +831,8 @@ def verify_directory(directory: Path, expected: str):
             fail('Activation provenance inconsistent with native release')
         if manifest.get('publisherThumbprint') and not activation_signed:
             fail('Signed release activation signature missing')
+        if hybrid and (panel_receipt.get('licensing')!=pins or panel_receipt.get('apiBase')!=activation_receipt.get('apiBase')):
+            fail('Hybrid panel, activation and native licensing identities differ')
     if manifest.get('publisherThumbprint') and (not signed or not installer_source(verified['installer'])[1]):
         fail('Signed release binary or script signature absent')
     if manifest['channel'] == 'commercial':
@@ -710,6 +879,10 @@ def main():
     p.add_argument('--privacy', type=Path)
     p.add_argument('--installation-guide', type=Path)
     p.add_argument('--publisher-thumbprint')
+    p.add_argument('--hybrid-panel', action='store_true')
+    p.add_argument('--hybrid-addon-original',type=Path)
+    p.add_argument('--hybrid-addon-evidence',type=Path)
+    p.add_argument('--udt-evidence',type=Path)
     for command in ('verify','check-update'):
         p = commands.add_parser(command)
         p.add_argument('--directory', type=Path, required=True)

@@ -39,7 +39,7 @@ export function parsePeImports(out) {
 const systemImports = new Set(['kernel32.dll','kernelbase.dll','ntdll.dll','crypt32.dll','cryptbase.dll','winhttp.dll','user32.dll',
   'advapi32.dll','ole32.dll','shell32.dll','ws2_32.dll','bcrypt.dll','bcryptprimitives.dll','gdi32.dll','secur32.dll',
   'iphlpapi.dll','normaliz.dll','ncrypt.dll','msvcrt.dll','shlwapi.dll','ucrtbase.dll','rpcrt4.dll','version.dll','psapi.dll']);
-function knownWindowsDll(name) {
+export function knownWindowsDll(name) {
   return systemImports.has(name) || /^(?:api|ext)-ms-win-[a-z0-9-]+\.dll$/.test(name) ||
     /^(?:vcruntime140(?:_1)?|msvcp140(?:_[a-z0-9_]+)?|concrt140)\.dll$/.test(name);
 }

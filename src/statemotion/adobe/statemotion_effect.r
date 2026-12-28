@@ -1,5 +1,6 @@
 #include "AEConfig.h"
 #include "AE_EffectVers.h"
+#include "statemotion_host_flags.h"
 
 #ifndef AE_OS_WIN
     #include <AE_General.r>
@@ -44,7 +45,7 @@ resource 'PiPL' (16000) {
             0
         },
         AE_Effect_Global_OutFlags {
-            0x00000000
+            STATEMOTION_GLOBAL_OUTFLAGS
         },
         AE_Effect_Global_OutFlags_2 {
             0x00000000

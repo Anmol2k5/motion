@@ -226,6 +226,73 @@ export class PresetRepository {
     return stamped;
   }
 
+  // Portable user-library backup. Bundled presets are built into the product
+  // and referenced by stable IDs; projects, footage, activation data, and
+  // arbitrary filesystem paths are not read or exported.
+  async exportLibraryBackup():Promise<string>{
+    return this.mutate(async()=>{
+      const user=(await this.list()).filter(p=>!this.isBundled(p.presetId));
+      return JSON.stringify({format:'statemotion-library-backup',version:1,presets:user,library:this.getLibrary()},null,2);
+    });
+  }
+
+  // Import is an additive merge, never a replace. Every imported user preset
+  // and collection receives a fresh ID; persisted favorite/member references
+  // are remapped. Prevalidate before any write, and roll back created files
+  // and metadata if a later write fails.
+  async restoreLibraryBackup(text:string):Promise<{presets:number;collections:number}>{
+    return this.mutate(async()=>{
+      if(text.length>4*1024*1024)throw Error('Library backup exceeds safety limit');
+      const raw:unknown=JSON.parse(text);
+      if(!isRecord(raw)||raw.format!=='statemotion-library-backup'||raw.version!==1||
+         !Array.isArray(raw.presets)||raw.presets.length>500||!validLibrary(raw.library)||
+         raw.library.collectionIds.length>500)throw Error('Invalid library backup');
+      const incoming=raw.library;
+      const presets=raw.presets.map(p=>migratePreset(p));
+      const ids=new Set<string>();
+      for(const preset of presets){
+        if(this.isBundled(preset.presetId)||ids.has(preset.presetId))throw Error('Duplicate or immutable ID in backup');
+        ids.add(preset.presetId);
+      }
+      const original=this.getLibrary(),next=this.getLibrary();
+      const collectionMap=new Map<string,string>();
+      for(const oldId of new Set(incoming.collectionIds)){
+        let id:string;
+        do{id=newId('col');}while(next.collections[id]);
+        collectionMap.set(oldId,id);
+        next.collectionIds.push(id);
+        next.collections[id]={id,name:incoming.collections[oldId].name,presetIds:[]};
+      }
+      const idMap=new Map<string,string>();
+      for(const p of await this.list())if(this.isBundled(p.presetId))idMap.set(p.presetId,p.presetId);
+      const created:string[]=[];
+      let metadataDirty=false;
+      try{
+        for(const preset of presets){
+          const id=await this.freshId(),path=this.userPath(id);
+          created.push(path);idMap.set(preset.presetId,id);
+          const collectionIds=[...new Set(preset.collectionIds.map(c=>collectionMap.get(c)).filter((x):x is string=>x!==undefined))];
+          const copy={...preset,presetId:id,collectionIds};
+          if(!validatePreset(copy).ok)throw Error('Invalid remapped preset');
+          await this.fs.writeFile(path,serializePreset(copy));
+        }
+        const resolve=(refs:string[])=>[...new Set(refs.map(id=>idMap.get(id)).filter((x):x is string=>x!==undefined))];
+        for(const [oldId,newId] of collectionMap)next.collections[newId].presetIds=resolve(incoming.collections[oldId].presetIds);
+        next.favoritePresetIds=[...new Set([...next.favoritePresetIds,...resolve(incoming.favoritePresetIds)])];
+        next.recentlyUsed=[...new Set([...next.recentlyUsed,...resolve(incoming.recentlyUsed)])].slice(0,12);
+        if(!validLibrary(next))throw Error('Invalid restored library');
+        metadataDirty=true;await this.fs.writeFile(this.libPath(),JSON.stringify(next,null,2));this.library=next;
+        return {presets:presets.length,collections:collectionMap.size};
+      }catch(error){
+        let rollbackFailed=false;
+        for(const path of created)try{if(await this.fs.exists(path))await this.fs.deleteFile(path);}catch{rollbackFailed=true;}
+        if(metadataDirty)try{await this.fs.writeFile(this.libPath(),JSON.stringify(original,null,2));}catch{rollbackFailed=true;}
+        if(rollbackFailed)this.warnings.add('Backup import failed and some rollback writes could not be confirmed. Review the library before retrying.');
+        throw error;
+      }
+    });
+  }
+
   async export(id: string): Promise<string> {
     const preset = await this.get(id);
     if (!preset) throw new Error('unknown preset: ' + id);

@@ -1,17 +1,9 @@
 // StateMotion - host world <-> renderer Pixel adapter (pure, SDK-free).
 //
-// The legacy Adobe Effect PF_Cmd_RENDER path hands the effect a pixel world
-// whose bit depth depends on the declared out_flags: 8-bit (PF_Pixel8) when no
-// depth capability is declared, 16-bit (PF_Pixel16) when DEEP_COLOR_AWARE, and
-// 32-bit float (PF_PixelFloat) only on the SmartFX float path. Every depth
-// packs four components in SDK order alpha, red, green, blue, with rows padded
-// to rowbytes. Reading an 8-bit world as float (the previous bug) over-reads
-// ~4x past every row and past the buffer end -> host low-level exception.
-//
-// This adapter converts by declared depth, respects rowbytes, and normalizes
-// integer channels to the renderer's [0,1] premultiplied-alpha Pixel. It takes
-// raw void* + dimensions + a WorldDepth, so it is unit-testable without the
-// Adobe SDK.
+// Decode the explicit host pixel format, layout, alpha convention and row
+// orientation into the renderer's canonical premultiplied RGBA pixels.
+// The historical AE-style wrappers below preserve their positive-stride
+// ARGB contract; actual Premiere formats use explicit WorldLayout metadata.
 
 #pragma once
 
@@ -36,6 +28,15 @@ enum class WorldDepth {
     Eight,   // PF_Pixel8:  A_u_char  per channel, 0..255
     Sixteen, // PF_Pixel16: A_u_short per channel, 0..PF_MAX_CHAN16 (32768)
     Float    // PF_PixelFloat: float per channel, already ~[0,1]
+};
+
+enum class ChannelOrder { ARGB, BGRA };
+enum class AlphaEncoding { Premultiplied, Straight, Opaque };
+struct WorldLayout {
+    WorldDepth depth=WorldDepth::Eight;
+    ChannelOrder order=ChannelOrder::ARGB;
+    AlphaEncoding alpha=AlphaEncoding::Premultiplied;
+    bool bottomUp=false;
 };
 
 // After Effects 16-bit worlds use 0..32768 (PF_MAX_CHAN16), not 0..65535.
@@ -67,39 +68,55 @@ inline bool validWorld(const void *data, int w, int h, std::ptrdiff_t rowbytes,
     return height <= std::vector<statemotion::Pixel>().max_size() / width;
 }
 
-// Read one world into the renderer's [0,1] premultiplied Pixel buffer.
-// data/rowbytes describe the source world; out is sized w*h (tightly packed).
+// A native world may have padded or signed rows. The host guarantees data
+// points to its first physical row; this validates metadata and displacement
+// before reading or writing. Never infer format from row padding.
+inline bool validWorldLayout(const void *data, int w, int h, std::ptrdiff_t rowbytes,
+                            WorldLayout layout) noexcept {
+    if(layout.order!=ChannelOrder::ARGB&&layout.order!=ChannelOrder::BGRA)return false;
+    if(layout.alpha!=AlphaEncoding::Premultiplied&&layout.alpha!=AlphaEncoding::Straight&&
+       layout.alpha!=AlphaEncoding::Opaque)return false;
+    if(rowbytes==(std::numeric_limits<std::ptrdiff_t>::min)())return false;
+    // Bound pixel count before allocation: renderer still uses signed indices.
+    if(w<=0||h<=0||w>(std::numeric_limits<int>::max)()/h)return false;
+    return validWorld(data,w,h,rowbytes<0?-rowbytes:rowbytes,layout.depth);
+}
+
+inline int physicalRow(int y,int h,WorldLayout layout) noexcept {
+    return layout.bottomUp?h-1-y:y;
+}
+
+inline statemotion::Pixel fromChannels(const double (&c)[4], WorldLayout layout) noexcept {
+    const bool bgra=layout.order==ChannelOrder::BGRA;
+    Pixel p{c[bgra?2:1],c[bgra?1:2],c[bgra?0:3],
+            layout.alpha==AlphaEncoding::Opaque?1.0:c[bgra?3:0]};
+    if(layout.alpha==AlphaEncoding::Straight){p.r*=p.a;p.g*=p.a;p.b*=p.a;}
+    return p;
+}
+
 inline void worldToPixels(const void *data, int w, int h, std::ptrdiff_t rowbytes,
-                          WorldDepth depth, std::vector<statemotion::Pixel> &out) {
-    if (!validWorld(data, w, h, rowbytes, depth))
-        throw std::invalid_argument("Invalid StateMotion input world");
-    out.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
-    const auto *base = static_cast<const unsigned char *>(data);
-    for (int y = 0; y < h; ++y) {
-        const unsigned char *row = base + static_cast<std::ptrdiff_t>(y) * rowbytes;
-        for (int x = 0; x < w; ++x) {
-            statemotion::Pixel &p = out[static_cast<std::size_t>(y) * w + x];
-            if (depth == WorldDepth::Eight) {
-                const unsigned char *px = row + static_cast<std::size_t>(x) * 4;
-                p.a = px[0] / kMax8;
-                p.r = px[1] / kMax8;
-                p.g = px[2] / kMax8;
-                p.b = px[3] / kMax8;
-            } else if (depth == WorldDepth::Sixteen) {
+                          WorldLayout layout, std::vector<statemotion::Pixel> &out) {
+    if(!validWorldLayout(data,w,h,rowbytes,layout))
+        throw std::invalid_argument("Invalid StateMotion input world layout");
+    out.resize(static_cast<std::size_t>(w)*h);
+    const auto* base=static_cast<const unsigned char*>(data);
+    for(int y=0;y<h;++y){
+        const auto* row=base+static_cast<std::ptrdiff_t>(physicalRow(y,h,layout))*rowbytes;
+        for(int x=0;x<w;++x){
+            double c[4];
+            if(layout.depth==WorldDepth::Eight){
+                const auto* px=row+static_cast<std::size_t>(x)*4;
+                for(int i=0;i<4;++i)c[i]=px[i]/kMax8;
+            }else if(layout.depth==WorldDepth::Sixteen){
                 std::uint16_t px[4];
-                std::memcpy(px, row + static_cast<std::size_t>(x) * 8, sizeof px);
-                p.a = px[0] / kMax16;
-                p.r = px[1] / kMax16;
-                p.g = px[2] / kMax16;
-                p.b = px[3] / kMax16;
-            } else { // Float
+                std::memcpy(px,row+static_cast<std::size_t>(x)*8,sizeof px);
+                for(int i=0;i<4;++i)c[i]=px[i]/kMax16;
+            }else{
                 float px[4];
-                std::memcpy(px, row + static_cast<std::size_t>(x) * 16, sizeof px);
-                p.a = px[0];
-                p.r = px[1];
-                p.g = px[2];
-                p.b = px[3];
+                std::memcpy(px,row+static_cast<std::size_t>(x)*16,sizeof px);
+                for(int i=0;i<4;++i)c[i]=px[i];
             }
+            out[static_cast<std::size_t>(y)*w+x]=fromChannels(c,layout);
         }
     }
 }
@@ -110,41 +127,53 @@ inline double clamp01(double v) {
     return v;
 }
 
-// Write a tightly-packed w*h Pixel buffer into a host world, respecting depth
-// and rowbytes. Integer channels are rounded and clamped to their range.
+inline void toChannels(Pixel p,WorldLayout layout,double (&c)[4]) noexcept {
+    if(layout.alpha==AlphaEncoding::Straight){
+        if(std::isfinite(p.a)&&p.a>0.0){p.r/=p.a;p.g/=p.a;p.b/=p.a;}
+        else{p.r=p.g=p.b=0.0;}
+    }
+    const bool bgra=layout.order==ChannelOrder::BGRA;
+    c[bgra?2:1]=p.r;c[bgra?1:2]=p.g;c[bgra?0:3]=p.b;c[bgra?3:0]=p.a;
+}
+
 inline void pixelsToWorld(const std::vector<statemotion::Pixel> &in, void *data,
-                          int w, int h, std::ptrdiff_t rowbytes, WorldDepth depth) {
-    if (!validWorld(data, w, h, rowbytes, depth) ||
-        in.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h))
-        throw std::invalid_argument("Invalid StateMotion output world");
-    auto *base = static_cast<unsigned char *>(data);
-    for (int y = 0; y < h; ++y) {
-        unsigned char *row = base + static_cast<std::ptrdiff_t>(y) * rowbytes;
-        for (int x = 0; x < w; ++x) {
-            const statemotion::Pixel &p = in[static_cast<std::size_t>(y) * w + x];
-            if (depth == WorldDepth::Eight) {
-                unsigned char *px = row + static_cast<std::size_t>(x) * 4;
-                px[0] = static_cast<unsigned char>(clamp01(p.a) * kMax8 + 0.5);
-                px[1] = static_cast<unsigned char>(clamp01(p.r) * kMax8 + 0.5);
-                px[2] = static_cast<unsigned char>(clamp01(p.g) * kMax8 + 0.5);
-                px[3] = static_cast<unsigned char>(clamp01(p.b) * kMax8 + 0.5);
-            } else if (depth == WorldDepth::Sixteen) {
+                          int w, int h, std::ptrdiff_t rowbytes, WorldLayout layout) {
+    // Implicit-alpha buffers can be decoded as opaque, but an animation can
+    // create transparency, so never choose them as destination.
+    if(layout.alpha==AlphaEncoding::Opaque||!validWorldLayout(data,w,h,rowbytes,layout)||
+       in.size()<static_cast<std::size_t>(w)*h)
+        throw std::invalid_argument("Invalid StateMotion output world layout");
+    auto* base=static_cast<unsigned char*>(data);
+    for(int y=0;y<h;++y){
+        auto* row=base+static_cast<std::ptrdiff_t>(physicalRow(y,h,layout))*rowbytes;
+        for(int x=0;x<w;++x){
+            double c[4];toChannels(in[static_cast<std::size_t>(y)*w+x],layout,c);
+            if(layout.depth==WorldDepth::Eight){
+                auto* px=row+static_cast<std::size_t>(x)*4;
+                for(int i=0;i<4;++i)px[i]=static_cast<unsigned char>(clamp01(c[i])*kMax8+.5);
+            }else if(layout.depth==WorldDepth::Sixteen){
                 std::uint16_t px[4];
-                px[0] = static_cast<std::uint16_t>(clamp01(p.a) * kMax16 + 0.5);
-                px[1] = static_cast<std::uint16_t>(clamp01(p.r) * kMax16 + 0.5);
-                px[2] = static_cast<std::uint16_t>(clamp01(p.g) * kMax16 + 0.5);
-                px[3] = static_cast<std::uint16_t>(clamp01(p.b) * kMax16 + 0.5);
-                std::memcpy(row + static_cast<std::size_t>(x) * 8, px, sizeof px);
-            } else { // Float
-                float px[4];
-                px[0] = static_cast<float>(p.a);
-                px[1] = static_cast<float>(p.r);
-                px[2] = static_cast<float>(p.g);
-                px[3] = static_cast<float>(p.b);
-                std::memcpy(row + static_cast<std::size_t>(x) * 16, px, sizeof px);
+                for(int i=0;i<4;++i)px[i]=static_cast<std::uint16_t>(clamp01(c[i])*kMax16+.5);
+                std::memcpy(row+static_cast<std::size_t>(x)*8,px,sizeof px);
+            }else{
+                float px[4];for(int i=0;i<4;++i)px[i]=static_cast<float>(c[i]);
+                std::memcpy(row+static_cast<std::size_t>(x)*16,px,sizeof px);
             }
         }
     }
+}
+
+// Existing SDK-free AE tests/callers retain their original ARGB and
+// positive-rowbyte contract. Production host uses the explicit layout.
+inline void worldToPixels(const void *data,int w,int h,std::ptrdiff_t rowbytes,
+                         WorldDepth depth,std::vector<Pixel>& out){
+    if(!validWorld(data,w,h,rowbytes,depth))throw std::invalid_argument("Invalid StateMotion input world");
+    worldToPixels(data,w,h,rowbytes,WorldLayout{depth},out);
+}
+inline void pixelsToWorld(const std::vector<Pixel>& in,void* data,int w,int h,
+                         std::ptrdiff_t rowbytes,WorldDepth depth){
+    if(!validWorld(data,w,h,rowbytes,depth))throw std::invalid_argument("Invalid StateMotion output world");
+    pixelsToWorld(in,data,w,h,rowbytes,WorldLayout{depth});
 }
 
 // Deterministic, clipped pass-through on a different-size/depth destination.

@@ -25,7 +25,7 @@ const Exporter={async exportSequenceFrame(sequence,time,path,directory,w,h){
  const file=await tempFrames.createFile(path.slice(directory.length));
  await file.write(await blob.arrayBuffer());frameCount++;return true;
 }};
-const item={getComponentChain:async()=>chain};const project={getActiveSequence:async()=>({guid:'test',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:String(position)}),getSelection:async()=>({getTrackItems:async()=>[item]})}),lockedAccess(callback){if(locked)throw Error("Nested lock");locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error("Unlocked transaction");const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
+const item={getComponentChain:async()=>chain};const project={guid:'test-project',getActiveSequence:async()=>({guid:'test',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:String(position)}),getSelection:async()=>({getTrackItems:async()=>[item]})}),lockedAccess(callback){if(locked)throw Error("Nested lock");locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error("Unlocked transaction");const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
 window.require=name=>name==='premierepro'?{Exporter,Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>makeEffect()},PointF,Color}:name==='uxp'?{storage:{formats:{binary:1},localFileSystem:{getTemporaryFolder:async()=>tempFrames,getDataFolder:async()=>data,getFileForOpening:async()=>null,getFileForSaving:async()=>null}}}:null;
 delete window.DOMParser;delete window.structuredClone;
 window.addEventListener('error',event=>{document.getElementById('smoke-result').textContent='FAIL '+event.message});
@@ -106,8 +106,37 @@ document.querySelector('[data-tab="manage"]').click();await wait(80);if(!documen
 document.querySelector('[data-tab="license"]').click();await wait(30);
 if(!document.body.textContent.includes('Native activation helper not connected')||document.querySelector('[data-license-action="activate"]'))throw Error('Unconfigured license view must not pretend to activate');
 
+// Commercial panel routing: opening the keyframe catalogue must not apply
+// the StateMotion effect, and selecting a card must reach Timeline review.
+if(document.querySelector('[data-tab="timeline"]')){
+ const beforeKeys=commits,componentCount=components.length;
+ document.querySelector('[data-tab="library"]').click();await wait(80);
+ document.querySelector('[data-mode="keys"]').click();await wait(80);
+ if(document.querySelectorAll('.sm-card').length!==57)throw Error('Expected 57 native keyframe candidates');
+ document.querySelector('.sm-card').click();await wait(100);
+ if(document.querySelector('[data-tab="timeline"]').getAttribute('aria-selected')!=='true'||!document.querySelector('.sm-native-bake'))throw Error('Native candidate did not open reviewed Timeline');
+ if(commits!==beforeKeys||components.length!==componentCount||!document.querySelector('[data-action="native-bake-apply"]').disabled)throw Error('Native candidate selection bypassed review or affected host');
+ document.querySelector('[data-tab="curves"]').click();await wait(80);
+ document.querySelector('[data-action="curve-copy"]').click();
+ const originalCurve=document.querySelector('[aria-label="Curve document JSON"]').value;
+ document.querySelector('[data-action="curve-add"]').click();
+ document.querySelector('[data-action="curve-copy"]').click();
+ const editedCurve=document.querySelector('[aria-label="Curve document JSON"]').value;
+ if(JSON.parse(editedCurve).knots.length!==JSON.parse(originalCurve).knots.length+1)throw Error('Graph point edit did not change document');
+ document.querySelector('[data-action="curve-undo"]').click();document.querySelector('[data-action="curve-copy"]').click();
+ if(document.querySelector('[aria-label="Curve document JSON"]').value!==originalCurve)throw Error('Graph undo did not restore original curve');
+ document.querySelector('[data-action="curve-redo"]').click();
+ document.querySelector('[data-tab="timeline"]').click();await wait(80);
+ document.querySelector('[data-tab="curves"]').click();await wait(80);
+ document.querySelector('[data-action="curve-copy"]').click();
+ if(document.querySelector('[aria-label="Curve document JSON"]').value!==editedCurve)throw Error('Graph edit did not survive tab navigation');
+ if(commits!==beforeKeys)throw Error('Unreviewed graph edit affected native host');
+ document.querySelector('[data-tab="library"]').click();await wait(80);
+ document.querySelector('[data-mode="effect"]').click();await wait(80);
+ if(document.querySelectorAll('.sm-card').length!==105)throw Error('Original effect library missing after keyframe mode');
+}
 document.querySelector('[data-tab="inspector"]').click();await wait(80);
-const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: locked preset apply, canonical write, scale/rotation/stop gestures, sampled sequence, license availability and tab routing';result.dataset.status='passed';
+const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: locked preset apply, canonical write, scale/rotation/stop gestures, sampled sequence, license availability, graph and keyframe review routing';result.dataset.status='passed';
 }catch(error){document.getElementById('smoke-result').textContent='FAIL '+error.message}})();
 </script></body></html>`;
 const file=path.join(temp,'smoke.html');writeFileSync(file,html);
@@ -149,4 +178,55 @@ try{
  await command('Runtime.evaluate',{expression:`new Promise(resolve=>{let tries=0;const poll=()=>{if(document.querySelector('.sm-list'))document.querySelector('[aria-label="Toggle grid/list"]').click();if(document.querySelector('.sm-grid')||tries++>100)resolve();else setTimeout(poll,20)};poll()})`,awaitPromise:true},sessionId);
  const library=await command('Page.captureScreenshot',{format:'png'},sessionId);
  writeFileSync(path.join(output,'presets.png'),Buffer.from(library.data,'base64'));
+ // Responsive QA intentionally uses the real bundle in Chromium but a fake
+ // Adobe API. Record measurements and screenshots, never declare UXP certified.
+ if(process.argv.includes('--layout-matrix')){
+  const widths=[260,320,360,420,480,640,775,900,1200];
+  const matrix=[];
+  const tabs=(await command('Runtime.evaluate',{expression:`[...document.querySelectorAll('.sm-tabs [data-tab]')].map(t=>t.dataset.tab)`,returnByValue:true},sessionId)).result.value;
+  if(!tabs?.includes('library')||!tabs?.includes('inspector'))throw Error('Layout matrix: required production views missing');
+  for(const width of widths){
+   await command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:false},sessionId);
+   for(const tab of tabs){
+    // URL, paths and selectors are local controlled fixture data; pass the
+    // literal test tab identity as a safely serialized JSON string.
+    const expression=`(async()=>{
+     const tab=${JSON.stringify(tab)}, button=[...document.querySelectorAll('[data-tab]')].find(e=>e.dataset.tab===tab);
+     button.click();
+     for(let attempt=0;attempt<50;attempt++){
+      const active=[...document.querySelectorAll('[data-tab]')].find(e=>e.dataset.tab===tab&&e.getAttribute('aria-selected')==='true');
+      if(active)break;
+      await new Promise(r=>setTimeout(r,20));
+     }
+     await new Promise(r=>setTimeout(r,80));
+     const app=document.getElementById('app'), active=[...document.querySelectorAll('[data-tab]')].find(e=>e.dataset.tab===tab&&e.getAttribute('aria-selected')==='true');
+     const rows=[...app.querySelectorAll('.sm-tabs,.sm-view,.sm-license')].filter(e=>e.getClientRects().length).map(e=>({
+      classes:e.className, clientWidth:e.clientWidth, scrollWidth:e.scrollWidth, overflow:e.scrollWidth>e.clientWidth+1
+     }));
+     // Buttons must remain keyboard/navigation reachable. A horizontally
+     // scrolling navbar is valid if the hidden tabs can be scrolled to; a
+     // clipped overflow:hidden navbar is not. Track widths & measured bounds.
+     const nav=app.querySelector('.sm-tabs'), navRect=nav?.getBoundingClientRect(), navOverflow=nav?getComputedStyle(nav).overflowX:null;
+     const clippedTabs=nav?[...nav.querySelectorAll('[data-tab]')].filter(e=>{
+      const rect=e.getBoundingClientRect();
+      return rect.right>navRect.right+1||rect.left<navRect.left-1;
+     }).map(e=>e.dataset.tab):[];
+     const unreachableTabs=clippedTabs.length>0&&!['auto','scroll'].includes(navOverflow);
+     return {width:innerWidth,tab,selected:!!active,rootClientWidth:app.clientWidth,rootScrollWidth:app.scrollWidth,
+      navOverflow,clippedTabs,unreachableTabs,rows,
+      pass:!!active&&app.scrollWidth<=innerWidth+1&&!unreachableTabs&&rows.every(r=>!r.overflow||(r.classes.includes('sm-tabs')&&['auto','scroll'].includes(navOverflow)))};
+    })()`;
+    const receipt=(await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId)).result.value;
+    if(!receipt)throw Error('No layout result for '+tab+' at '+width);
+    const name='layout-'+width+'-'+tab.replace(/[^a-z0-9_-]/gi,'_')+'.png';
+    const shot=await command('Page.captureScreenshot',{format:'png'},sessionId);
+    writeFileSync(path.join(output,name),Buffer.from(shot.data,'base64'));
+    matrix.push({...receipt,screenshot:name});
+   }
+  }
+  const failures=matrix.filter(r=>!r.pass).map(r=>({width:r.width,tab:r.tab,rows:r.rows.filter(x=>x.overflow),unreachableTabs:r.unreachableTabs,rootScrollWidth:r.rootScrollWidth}));
+  writeFileSync(path.join(output,'layout-matrix.json'),JSON.stringify({scope:'CHROMIUM_FAKE_ADOBE_HOST_ONLY',widths,tests:matrix.length,failures,results:matrix},null,2));
+  console.log('LAYOUT MATRIX '+(matrix.length-failures.length)+'/'+matrix.length+' passed; '+failures.length+' clipped/overflow/missing views');
+  if(failures.length)throw Error('Responsive layout matrix failed; inspect layout-matrix.json');
+ }
 }finally{server.close();writeFileSync(path.join(output,'browser.log'),stderr);socket?.close();browser.kill('SIGTERM');await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGKILL');resolve();},2000).unref();}});rmSync(temp,{recursive:true,force:true});}

@@ -4,6 +4,8 @@ export interface UserInteraction {
  confirm(message:string):Promise<boolean>;
  importPreset():Promise<string|null>;
  exportPreset(filename:string,text:string):Promise<boolean>;
+ importLibraryBackup?():Promise<string|null>;
+ exportLibraryBackup?(text:string):Promise<boolean>;
 }
 export class UxpUserInteraction implements UserInteraction {
  constructor(private suppliedFs?:any){}
@@ -18,6 +20,15 @@ export class UxpUserInteraction implements UserInteraction {
  }
  async exportPreset(filename:string,text:string):Promise<boolean>{
    const file=await this.fs().getFileForSaving(filename,{types:['stmpreset']});
+   if(!file)return false;await file.write(text);return true;
+ }
+ async importLibraryBackup():Promise<string|null>{
+   const selected=await this.fs().getFileForOpening({types:['json'],allowMultiple:false});
+   const file=Array.isArray(selected)?selected[0]:selected;
+   return file?await file.read():null;
+ }
+ async exportLibraryBackup(text:string):Promise<boolean>{
+   const file=await this.fs().getFileForSaving('StateMotion-Library.json',{types:['json']});
    if(!file)return false;await file.write(text);return true;
  }
  private dialog(message:string,initial?:string):Promise<string|null>{
