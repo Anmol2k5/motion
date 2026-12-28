@@ -2,7 +2,7 @@
 """Build a Win32 StateMotion setup launcher against the exact verified package.
 
 Requires Windows x64 VS Developer Command Prompt on the maintainer machine;
-customers need only the resulting native EXE and sibling release/ directory.
+customers need only the signed StateMotion-Setup.exe.
 No signing, publishing, host installation or private credential access occurs.
 """
 from __future__ import annotations
@@ -42,13 +42,13 @@ def package_snapshot(directory, expected, allow_host_validation=False):
 
 def pin_header(manifest, snapshot):
     lines=['#pragma once','// Generated from independently verified exact release inventory.','namespace setupPins {',
-           'struct FilePin { const wchar_t* name; const wchar_t* sha256; };',
+           'struct FilePin { const wchar_t* name; const wchar_t* sha256; unsigned short resource; };',
            'inline constexpr FilePin files[] = {']
     names = {'release.json','SHA256SUMS.txt',*release.ARTIFACT_FILES.values()}
     if not set(snapshot) <= names:
         raise ValueError('Unexpected setup file')
-    for name,data in sorted(snapshot.items()):
-        lines.append(f'    {{ L"{name}", L"{release.sha(data)}" }},')
+    for resource,(name,data) in enumerate(sorted(snapshot.items()),101):
+        lines.append(f'    {{ L"{name}", L"{release.sha(data)}", {resource} }},')
     publisher=manifest.get('publisherThumbprint')
     host=manifest['channel']=='host-validation'
     if publisher is None and host:
@@ -67,6 +67,42 @@ def pin_header(manifest, snapshot):
     return ('\n'.join(lines)+'\n').encode('ascii')
 
 
+def resource_script(snapshot):
+    # The same sorted inventory defines the compiled pins and RCDATA IDs.
+    if not set(snapshot) <= {'release.json','SHA256SUMS.txt',*release.ARTIFACT_FILES.values()}:
+        raise ValueError('Unexpected setup file')
+    return ''.join(f'{i} RCDATA "{name}"\n' for i,name in enumerate(sorted(snapshot),101)).encode('ascii')
+
+
+def verify_embedded(target, snapshot):
+    """Read back every linked resource without running the EXE."""
+    import ctypes as c
+    api = c.WinDLL('kernel32', use_last_error=True)
+    ptr = c.c_void_p
+    def function(name, result, *args):
+        fn = getattr(api,name)
+        fn.restype, fn.argtypes = result, args
+        return fn
+    load = function('LoadLibraryExW',ptr,c.c_wchar_p,ptr,c.c_uint)
+    find = function('FindResourceW',ptr,ptr,ptr,ptr)
+    size = function('SizeofResource',c.c_uint,ptr,ptr)
+    read = function('LoadResource',ptr,ptr,ptr)
+    lock = function('LockResource',ptr,ptr)
+    free = function('FreeLibrary',c.c_int,ptr)
+    module = load(str(target),None,0x02)  # LOAD_LIBRARY_AS_DATAFILE
+    if not module:
+        raise c.WinError(c.get_last_error())
+    try:
+        for i,(name,data) in enumerate(sorted(snapshot.items()),101):
+            entry = find(module,i,10)  # RT_RCDATA
+            handle = read(module,entry) if entry else None
+            address = lock(handle) if handle else None
+            if not address or size(module,entry)!=len(data) or c.string_at(address,len(data))!=data:
+                raise ValueError(f'Embedded setup resource mismatch for {name}')
+    finally:
+        free(module)
+
+
 def build(directory, expected, output, allow_host_validation=False):
     if os.name != 'nt':
         raise ValueError('Native setup EXE compilation requires Windows x64 Visual Studio developer tools')
@@ -75,7 +111,8 @@ def build(directory, expected, output, allow_host_validation=False):
     if manifest['source'] != source_info:
         raise ValueError('Setup and release package source commits must match')
     compiler=shutil.which('cl.exe')
-    if compiler is None:
+    rc=shutil.which('rc.exe')
+    if compiler is None or rc is None:
         raise ValueError('Use the authorized x64 Native Tools Command Prompt for Visual Studio 2022')
     output=output.resolve()
     if output.exists() or output.is_symlink():
@@ -97,11 +134,16 @@ def build(directory, expected, output, allow_host_validation=False):
         with tempfile.TemporaryDirectory(prefix='statemotion-setup-compile-') as tmp:
             work=Path(tmp)
             header=pin_header(manifest,snapshot);(work/'setup-package-pins.hpp').write_bytes(header)
-            target=staging/'StateMotionSetup.exe'
+            (work/'payload.rc').write_bytes(resource_script(snapshot))
+            subprocess.run([rc,'/nologo','/fo',str(work/'payload.res'),str(work/'payload.rc')],
+                           cwd=payload,check=True,timeout=180,stdout=sys.stderr)
+            target=staging/'StateMotion-Setup.exe'
             command=[compiler,'/nologo','/std:c++17','/EHsc','/W4','/MT','/O2','/guard:cf','/DUNICODE','/D_UNICODE',
-                     f'/I{work}',str(SOURCE),f'/Fe:{target}','/link','/SUBSYSTEM:WINDOWS','/MACHINE:X64','/DYNAMICBASE','/NXCOMPAT','/guard:cf']
+                     f'/I{work}',str(SOURCE),'payload.res',f'/Fe:{target}','/link','/SUBSYSTEM:WINDOWS','/MACHINE:X64','/DYNAMICBASE','/NXCOMPAT','/guard:cf']
             subprocess.run(command,cwd=work,check=True,timeout=180,stdout=sys.stderr)
-            binary=release.read_file(target); _, signed=release.pe_image(binary,'exe')
+            verify_embedded(target,snapshot)
+            shutil.rmtree(payload)
+            binary=release.read_file(target,release.MAX_ARCHIVE + 16*1024*1024); _, signed=release.pe_image(binary,'exe')
             if signed: raise ValueError('Unexpected embedded signature on locally compiled setup')
             imports=release.require_resolvable_imports(binary,'exe')
             (staging/'SETUP-BUILD-INFO.json').write_bytes(release.json_bytes({'source':source_info,'hostValidation':manifest['channel']=='host-validation',

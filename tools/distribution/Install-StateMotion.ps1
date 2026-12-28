@@ -7,7 +7,7 @@ launches host applications, or changes Adobe installation databases directly.
 #>
 [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Medium')]
 param(
-    [ValidateSet('ValidatePackage','Status','Install','Repair','Uninstall','InstallPanel','InstallActivation','RepairActivation','UninstallActivation')]
+    [ValidateSet('ValidatePackage','Status','Install','Repair','Uninstall','InstallPanel','CheckPanel','InstallBundle','InstallActivation','RepairActivation','UninstallActivation')]
     [string]$Action = 'Status',
     [string]$PackageDirectory = $PSScriptRoot,
     [Parameter(Mandatory=$true)]
@@ -371,7 +371,34 @@ function Uninstall-Native([string]$Directory,[string]$Binary,[string]$Receipt,$O
 
 $package = Assert-ReleasePackage
 if ($Action -eq 'ValidatePackage') { Write-Output "Package inventory verified: $($package.Manifest.version) ($($package.Manifest.channel)); no host operation performed."; return }
-if ($Action -eq 'InstallPanel') {
+# Keep both machine-wide operations in one UAC session. The separate
+# Adobe operation must run under the original Premiere user's identity.
+if ($Action -eq 'InstallBundle') {
+    $options = @{
+        PackageDirectory = $package.Directory
+        TrustedManifestSha256 = $TrustedManifestSha256
+        PublisherThumbprint = $PublisherThumbprint
+        AllowHostValidation = $AllowHostValidation
+    }
+    if ($MediaCorePath) { $options.MediaCorePath = $MediaCorePath }
+    $steps = @('Install')
+    if ($package.Manifest.licenseProfile -eq 'commercial') { $steps += 'InstallActivation' }
+    foreach ($step in $steps) { & $PSCommandPath @options -Action $step -WhatIf }
+    if ($WhatIfPreference) { return }
+    Assert-Administrator
+    foreach ($step in $steps) { & $PSCommandPath @options -Action $step }
+    return
+}
+if ($Action -in @('CheckPanel','InstallPanel')) {
+    Assert-HostVersion ([version]$package.Manifest.minimumPremiere)
+    Assert-NoAdobeHosts
+    $upia = Join-Path $env:CommonProgramFiles 'Adobe\Adobe Desktop Common\RemoteComponents\UPI\UnifiedPluginInstallerAgent\UnifiedPluginInstallerAgent.exe'
+    if (-not (Test-Path -LiteralPath $upia -PathType Leaf)) { throw 'Adobe UPIA missing. Update Creative Cloud Desktop and run Setup again.' }
+    $upia = Assert-NoReparse $upia
+    $upiaSignature = Get-AuthenticodeSignature -LiteralPath $upia
+    if ($upiaSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $null -eq $upiaSignature.SignerCertificate -or
+        $upiaSignature.SignerCertificate.Subject -notmatch '(?i)(?:^|,\s*)(?:O|CN)=Adobe (?:Inc\.?|Systems Incorporated)(?:,|$)') { throw 'Adobe UPIA signature not verified. Use the official Creative Cloud Desktop installation flow instead.' }
+    if ($Action -eq 'CheckPanel') { return }
     $panelCandidates = @(Get-MediaCoreCandidates)
     $matchingNative = @()
     foreach ($candidate in $panelCandidates) {
@@ -386,14 +413,6 @@ if ($Action -eq 'InstallPanel') {
     }
     if ($matchingNative.Count -ne 1) { throw 'Install the matching verified native effect first.' }
     Assert-NoDuplicateNative $panelCandidates $matchingNative[0]
-    Assert-HostVersion ([version]$package.Manifest.minimumPremiere)
-    Assert-NoAdobeHosts
-    $upia = Join-Path $env:CommonProgramFiles 'Adobe\Adobe Desktop Common\RemoteComponents\UPI\UnifiedPluginInstallerAgent\UnifiedPluginInstallerAgent.exe'
-    if (-not (Test-Path -LiteralPath $upia -PathType Leaf)) { throw 'Adobe UPIA missing. Install through Creative Cloud Desktop using the verified CCX and see the installation guide.' }
-    $upia = Assert-NoReparse $upia
-    $upiaSignature = Get-AuthenticodeSignature -LiteralPath $upia
-    if ($upiaSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $null -eq $upiaSignature.SignerCertificate -or
-        $upiaSignature.SignerCertificate.Subject -notmatch '(?i)(?:^|,\s*)(?:O|CN)=Adobe (?:Inc\.?|Systems Incorporated)(?:,|$)') { throw 'Adobe UPIA signature not verified. Use the official Creative Cloud Desktop installation flow instead.' }
     $panel = Join-Path $package.Directory $RequiredFiles.panel
     if ($PSCmdlet.ShouldProcess($panel,'Invoke Adobe UPIA /install (may ask for confirmation)')) {
         $panelLock = [IO.File]::Open($panel,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)

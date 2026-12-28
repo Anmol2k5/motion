@@ -24,6 +24,24 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = Path(release.__file__)
 
 
+class SetupResources(unittest.TestCase):
+    def test_single_file_resource_mapping(self):
+        snapshot={name:name.encode() for name in [*release.ARTIFACT_FILES.values(),'release.json','SHA256SUMS.txt']}
+        manifest=dict(channel='commercial',licenseProfile='commercial',publisherThumbprint='A'*40)
+        pins=build_setup.pin_header(manifest,snapshot).decode()
+        script=build_setup.resource_script(snapshot).decode().splitlines()
+        self.assertEqual(len(script),len(snapshot))
+        for i,name in enumerate(sorted(snapshot),101):
+            self.assertEqual(script[i-101],f'{i} RCDATA "{name}"')
+            self.assertIn(f'L"{name}", L"{release.sha(snapshot[name])}", {i} }}',pins)
+        self.assertEqual(build_setup.resource_script(snapshot),
+                         build_setup.resource_script(dict(reversed(list(snapshot.items())))))
+
+    def test_resource_paths_are_fixed(self):
+        with self.assertRaises(ValueError):
+            build_setup.resource_script({'../StateMotion.aex':b'bad'})
+
+
 def fake_native():
     data = bytearray(513)  # misaligned to exercise Authenticode padding case
     data[:2] = b'MZ'

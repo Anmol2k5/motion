@@ -37,7 +37,7 @@ std::wstring quote(std::wstring value) {
 Handle openLocked(const fs::path& path,bool directory) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_FLAG_SEQUENTIAL_SCAN),nullptr);
-    if (h == INVALID_HANDLE_VALUE) throw std::runtime_error("Could not lock the release path. Extract the full package to a new local folder.");
+    if (h == INVALID_HANDLE_VALUE) throw std::runtime_error("Could not lock the release path. Check your local temporary folder permissions.");
     Handle handle(h, CloseHandle);
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(h,&info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
@@ -117,17 +117,63 @@ bool isElevated() {
 }
 void show(const wchar_t* msg,UINT flags=MB_OK|MB_ICONINFORMATION) { MessageBoxW(nullptr,msg,Title,flags); }
 bool ask(const wchar_t* msg) { return MessageBoxW(nullptr,msg,Title,MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES; }
+// Only create fresh, fixed-name files in an unpredictable local directory.
+// Keep the directory chain locked through extraction, verification and UAC.
+struct Staging {
+    fs::path dir;
+    std::vector<Handle> locks;
+    std::vector<fs::path> created;
+    Staging() {
+        std::array<unsigned char,16> random{};
+        if (BCryptGenRandom(nullptr,random.data(),static_cast<ULONG>(random.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
+            throw std::runtime_error("Could not prepare temporary storage.");
+        std::wstring name=L"StateMotion-";
+        for(auto b:random) {
+            constexpr wchar_t hex[]=L"0123456789abcdef";
+            name+=hex[b>>4]; name+=hex[b&15];
+        }
+        auto base=fs::temp_directory_path().lexically_normal();
+        auto current=base.root_path();
+        if(!base.is_absolute() || base.root_name().native().size()!=2 || GetDriveTypeW(current.c_str())!=DRIVE_FIXED)
+            throw std::runtime_error("Setup requires a local temporary folder.");
+        for(const auto& item:base.relative_path()) {
+            if(item.empty()) continue;
+            current/=item;
+            locks.push_back(openLocked(current,true));
+        }
+        dir=base/name;
+        if(!CreateDirectoryW(dir.c_str(),nullptr)) throw std::runtime_error("Could not create a fresh setup folder.");
+    }
+    void extract() {
+        locks.push_back(openLocked(dir,true));
+        for(const auto& pin:setupPins::files) {
+            auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(pin.resource),RT_RCDATA);
+            auto size=resource?SizeofResource(nullptr,resource):0;
+            auto loaded=size?LoadResource(nullptr,resource):nullptr;
+            auto bytes=loaded?LockResource(loaded):nullptr;
+            if(!bytes) throw std::runtime_error("Setup payload missing. Download Setup again.");
+            auto path=dir/pin.name;
+            auto file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(file==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create temporary setup file.");
+            Handle handle(file,CloseHandle);
+            created.push_back(path);
+            DWORD written{};
+            if(!WriteFile(file,bytes,size,&written,nullptr) || written!=size)
+                throw std::runtime_error("Could not extract Setup. Check available disk space.");
+        }
+    }
+    ~Staging() {
+        for(const auto& file:created) DeleteFileW(file.c_str());
+        locks.clear();
+        RemoveDirectoryW(dir.c_str());
+    }
+};
 struct LockedPackage {
+    Staging staging;
     fs::path dir, script;
     std::vector<Handle> locks;
-    explicit LockedPackage(const fs::path& root):dir(root/L"release"),script(dir/L"Install-StateMotion.ps1") {
-        // Pin every directory component so a writable extracted folder cannot
-        // replace the validated script or manifest while the elevated worker runs.
-        auto absolute=fs::absolute(dir);
-        if (absolute.root_name().native().size()!=2 || absolute.root_name().native()[1]!=L':') throw std::runtime_error("Use a local Windows drive, not a network path.");
-        fs::path current=absolute.root_path();
-        if(GetDriveTypeW(current.c_str())!=DRIVE_FIXED) throw std::runtime_error("Extract StateMotion to a local fixed drive.");
-        for(const auto& item:absolute.relative_path()) { current/=item; locks.push_back(openLocked(current,true)); }
+    LockedPackage():dir(staging.dir),script(dir/L"Install-StateMotion.ps1") {
+        staging.extract();
         std::unordered_set<std::wstring> expected;
         for(const auto& pin:setupPins::files) {
             expected.emplace(pin.name);
@@ -164,18 +210,28 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
     if (isElevated()) { show(L"Open Setup as the normal Premiere user, not as administrator. Setup requests elevation only for native file changes.",MB_OK|MB_ICONWARNING); return 1; }
     auto ownPath=fs::path(pathOfExecutable());
     if(!setupPins::hostValidation) assertSignedSetup(ownPath);
-    LockedPackage package(ownPath.parent_path());
+    LockedPackage package;
     if(setupPins::hostValidation && !ask(L"INTERNAL HOST VALIDATION ONLY. This candidate is not certified for sale. Continue to the local verification and install choices?")) return 1;
     if(!runWorker(package,L"ValidatePackage",false)) { show(L"Package or publisher verification failed. Check the supplied release guide. No installation was started.",MB_OK|MB_ICONERROR); return 1; }
-    const int choice=MessageBoxW(nullptr,L"Install or upgrade StateMotion?\n\nYes: install/upgrade native effect and matching panel.\nNo: choose maintenance options.\nCancel: exit without changes.\n\nClose Adobe applications before proceeding.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
+    const int choice=MessageBoxW(nullptr,L"Install or upgrade StateMotion?\n\nYes: install the effect and panel. Approve Windows and Adobe prompts when shown.\nNo: choose maintenance options.\nCancel: exit without changes.\n\nClose Adobe applications before proceeding.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
     if(choice==IDCANCEL) return 0;
     if(choice==IDYES) {
-        if(!runWorker(package,L"Install",false,true) || (setupPins::commercialProfile && !runWorker(package,L"InstallActivation",false,true))) { show(L"Installation preflight failed. No installer writes were attempted. See the release guide.",MB_OK|MB_ICONERROR);return 1; }
-        if(!runWorker(package,L"Install",true)) { show(L"Native installation did not complete. No panel or activation installation was attempted. Use the release guide to inspect the installation output.",MB_OK|MB_ICONERROR);return 1; }
-        if(setupPins::commercialProfile && !runWorker(package,L"InstallActivation",true)) { show(L"Native effect was installed, but activation utility installation did not complete. Retry maintenance with the exact package. No panel installation attempted.",MB_OK|MB_ICONWARNING);return 1; }
-        if(!ask(L"Native file checks completed. Install the UXP panel using Adobe Creative Cloud? Adobe may request confirmation.")) return 0;
-        if(!runWorker(package,L"InstallPanel",false)) { show(L"Native installation completed, but panel installation did not return success. See Creative Cloud Desktop Manage Plugins and the release guide.",MB_OK|MB_ICONWARNING);return 1; }
-        show(L"Installer commands returned success. Verify the panel in Creative Cloud and Premiere; activation and actual host playback/export must be checked separately.");
+        if(!runWorker(package,L"CheckPanel",false)) {
+            show(L"Panel preflight failed. Close Adobe editing apps, check your Premiere version and update Creative Cloud Desktop. No components were installed.",MB_OK|MB_ICONERROR);
+            return 1;
+        }
+        if(!runWorker(package,L"InstallBundle",false,true)) {
+            show(L"Installation preflight failed. Check MediaCore, the Microsoft VC++ x64 runtime and any previous StateMotion installation. No components were installed.",MB_OK|MB_ICONERROR);
+            return 1;
+        }
+        if(!runWorker(package,L"InstallBundle",true)) {
+            show(L"Windows installation was cancelled or incomplete. The effect may already be installed. Run Setup again to finish. The panel was not installed by this run.",MB_OK|MB_ICONWARNING);
+            return 1;
+        }
+        while(!runWorker(package,L"InstallPanel",false)) {
+            if(MessageBoxW(nullptr,L"The effect was installed, but Adobe did not confirm panel installation. Close Premiere and check Creative Cloud Desktop, then retry. Cancel leaves the effect installed.",Title,MB_RETRYCANCEL|MB_ICONWARNING)!=IDRETRY) return 1;
+        }
+        show(L"Setup commands completed. Open Premiere Pro and choose Window > UXP Plugins > StateMotion. If missing, check Manage Plugins in Creative Cloud Desktop.");
         return 0;
     }
     const int repair=MessageBoxW(nullptr,L"Repair an exact managed release with missing binaries?\n\nYes: verify/restore exact package.\nNo: choose uninstall.\nCancel: leave everything unchanged.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
