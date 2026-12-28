@@ -1,5 +1,30 @@
 # StateMotion Windows Setup and signed update catalog
 
+## Windows test build from source
+
+On the maintainer PC use a clean Git checkout, Git, Node 24 with npm, Python 3.10+,
+VS 2022 Desktop development with C++, Windows SDK and an extracted licensed Adobe
+After Effects SDK. Run `Build-StateMotion.cmd`. Set `STATEMOTION_SDK` to the
+directory containing Examples or confirm the SDK detected by the launcher.
+Run from a short local path. npm downloads locked dependencies on the first run.
+
+The launcher checks the v143 tools, rebuilds the full 26.3+ panel and Release/x64
+development effect, verifies EntryPointFunc, assembles a host-validation package
+and links and reads back the embedded files. Find the effect in the run's
+`release/StateMotion.aex`, the panel at `StateMotion.ccx` and the unsigned
+test installer in `setup/StateMotion-Setup.exe` under the printed dist/windows
+directory. Keep build logs private. This development profile omits commercial
+activation. Windows policy can block unsigned scripts. Use a signed build where
+required. Never change system policy to run the test installer.
+
+For the panel alone run `python tools/distribution/windows_build.py --panel-only`.
+The pinned Adobe UXP DevTools Core offline packager serializes manifest.json
+without a final newline. The build checks that serialization and all other files
+byte for byte. It does not perform connected Premiere manifest validation or
+Adobe signing. Test installation in Creative Cloud Desktop, opening the panel
+and applying an effect in Premiere before claiming compatibility. Use the
+commercial release process below for distribution.
+
 ## Development status
 
 **Development candidate, not customer certified.** This round adds an original Win32 setup front end and actual package/Ed25519 verification tooling. No release is published, no signing key is committed, and no customer's Premiere installation is changed. The setup executable must be compiled on Windows against the exact verified release directory. It is not the `downloads/windows-x64` local compiler launcher. That launcher requires a customer SDK/compiler and copies a development effect directly to MediaCore, so it is unsuitable for production distribution. The existing `.ccx` assembled by simply renaming a ZIP is likewise not UDT-certified. The standard v5 gate remains unchanged. The explicit hybrid v6 release gate described below rejects missing, unreviewed, mismatched or unsigned-commercial addon artifacts.

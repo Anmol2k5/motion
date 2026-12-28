@@ -112,7 +112,21 @@ def main():
         if os.name != 'nt':
             raise ValueError('Full build requires Windows x64. Use --panel-only for offline CCX packaging.')
         home = Path.home()
-        sdk = find_sdk(args.sdk, [home/'Downloads',home/'Documents',home/'Desktop', ROOT/'AdobeSDK',ROOT/'vendor/adobe'])
+        roots = [home/'Downloads',home/'Documents',home/'Desktop', ROOT/'AdobeSDK',ROOT/'vendor/adobe']
+        try:
+            sdk = find_sdk(args.sdk, roots)
+        except ValueError as error:
+            if args.sdk or not sys.stdin.isatty():
+                raise
+            print(error)
+            selection = input('Paste the Adobe SDK folder containing Examples: ').strip().strip('"')
+            if not selection:
+                raise
+            sdk = Path(selection).expanduser().resolve()
+        if not args.sdk:
+            print('Detected SDK containing PiPLTool.exe:',sdk)
+            if input('Confirm this is your trusted Adobe SDK [y/N]: ').strip().lower() != 'y':
+                raise ValueError('SDK not confirmed. Set STATEMOTION_SDK to select a trusted SDK.')
         subprocess.run(['node','tools/build-native.mjs','--check','--toolset=v143'], cwd=ROOT,
                        env=dict(os.environ, STATEMOTION_SDK=str(sdk)), check=True)
         if not shutil.which('rc.exe'):
