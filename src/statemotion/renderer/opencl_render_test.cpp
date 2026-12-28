@@ -1,4 +1,9 @@
 #include "opencl_render.hpp"
+#if defined(SM_CUDA_HOST_TEST)
+#include "cuda_host_test.hpp"
+#elif defined(SM_CUDA_TEST)
+#include "cuda_render.hpp"
+#endif
 #include <cassert>
 #include <cstdio>
 using namespace statemotion;
@@ -23,6 +28,13 @@ int main(){
     if(compute::tryRender(frame,src,dst,w,h))return 5;
     compute::shutdown();
     frame.effectsA.glowEnabled=frame.effectsB.glowEnabled=false;
+#ifdef SM_CUDA_HOST_TEST
+    cuda::HostTest device;
+    if(!compute::verifyDevicePixels(device))return 21;
+#elif defined(SM_CUDA_TEST)
+    cuda::Device device;
+    if(!device.ready()){std::puts("FAIL CUDA device/driver/PTX unavailable");return 20;}
+#else
     bool testCpu=std::getenv("STATEMOTION_TEST_POCL")!=nullptr;
     if(testCpu&&std::getenv("STATEMOTION_REQUIRE_GPU")){
         std::puts("FAIL CPU ICD test cannot satisfy physical GPU requirement");return 10;
@@ -36,6 +48,7 @@ int main(){
         std::puts("PASS CPU fallback eligibility; SKIP OpenCL parity (no compatible device)");
         return 0;
     }
+#endif
     for(int i=0;i<8;i++){
         if(i==1){frame.sampleCount=7;frame.shutterSeconds=.45;}
         if(i==2){frame.effectsA.cropLeft=.2;frame.effectsB.cornerRadius=.8;frame.effectsB.cropTop=.15;}
@@ -118,6 +131,12 @@ int main(){
     auto invalid=plan(stroke,w,h);invalid.invScaleX=std::numeric_limits<double>::quiet_NaN();
     dst[0]={.123,.234,.345,.456};
     if(device.run({invalid},src,dst,w,h)||!device.ready()||dst[0].a!=.456)return 17;
+#ifdef SM_CUDA_HOST_TEST
+    std::puts("PASS CUDA shader math on CPU only");
+#elif defined(SM_CUDA_TEST)
+    std::puts("PASS CUDA physical device parity");
+#else
     std::puts(testCpu?"OpenCL test device: CPU":"OpenCL test device: GPU");
     std::puts("PASS OpenCL parity: transform, shutter, rounded crop, gradient stroke, shadow, glow, rotated overshoot, transparent output, extreme coordinates, mixed FX passes, cache refresh/resize and invalid plans");
+#endif
 }

@@ -121,6 +121,7 @@ def main():
     if not args.panel_only:
         if os.name != 'nt':
             raise ValueError('Full build requires Windows x64. Use --panel-only for offline CCX packaging.')
+        subprocess.run([sys.executable,ROOT/'tools/cuda_kernel.py'],check=True)
         home = Path.home()
         roots = [home/'Downloads',home/'Documents',home/'Desktop', ROOT/'AdobeSDK',ROOT/'vendor/adobe']
         try:

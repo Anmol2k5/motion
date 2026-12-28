@@ -53,3 +53,19 @@ class WindowsBuildTests(unittest.TestCase):
                 build.check_ccx(archive(changed),entries,manifest,evidence)
         with self.assertRaises(ValueError):
             build.check_ccx(blob,expected,manifest,evidence)
+
+class PremiereDiagnostics(unittest.TestCase):
+    def test_fresh_backend_frames_required(self):
+        from premiere_probe import inspect_frames
+        lines=[f'frame={n} stage={stage}' for n in (1,2) for stage in (
+            'backend-cuda result=0',
+            'rendered-output sampleCount=5 nonzeroAlpha=4 nonzeroRGB=3 invalid=0',
+            'render-result result=0')]
+        self.assertEqual(inspect_frames(lines,'cuda'),2)
+        with self.assertRaises(ValueError):
+            inspect_frames(lines,'opencl')
+        for bad in (lines[:-1],lines+lines,lines+['frame=3 stage=render-result result=-1'],
+                    [line.replace('invalid=0','invalid=1') for line in lines],
+                    [line.replace('nonzeroRGB=3','nonzeroRGB=0') for line in lines]):
+            with self.assertRaises(ValueError):
+                inspect_frames(bad,'cuda')

@@ -23,6 +23,7 @@
 #include "statemotion_commercial_gate.hpp"
 #include "../renderer/frame_render.hpp"
 #include "../renderer/opencl_render.hpp"
+#include "../renderer/cuda_render.hpp"
 
 // Minimal error-propagation macro: run the call and return on the first error.
 #define SM_ERR(x)                    \
@@ -507,9 +508,10 @@ Render(
         const auto plans=statemotion::framePlans(frame);
         if(!plans.empty())statemotion::hostdiag::plan(diagnosticFrame,plans.front(),statemotion::evaluateProgress(frame.progress).result.easedProgress);
     }
-    const bool usedOpenCL=statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H);
-    statemotion::hostdiag::status(diagnosticFrame,usedOpenCL?"backend-opencl":"backend-cpu",0);
-    if (!usedOpenCL) {
+    const bool usedCuda=statemotion::cuda::tryRender(frame,srcPix.data(),dstPix.data(),W,H);
+    const bool usedOpenCL=!usedCuda&&statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H);
+    statemotion::hostdiag::status(diagnosticFrame,usedCuda?"backend-cuda":usedOpenCL?"backend-opencl":"backend-cpu",0);
+    if (!usedCuda && !usedOpenCL) {
         // Source pixels have been copied into an immutable private vector;
         // workers never use Adobe host callbacks or outlive Render.
         statemotion::renderFrame(frame,sample,&ctx,W,H,dstPix.data(),{true,4,256*1024});
@@ -545,6 +547,7 @@ EntryPointFunc(
         break;
     case PF_Cmd_GLOBAL_SETDOWN:
         statemotion::licensing::clearCommercialGate();
+        statemotion::cuda::shutdown();
         statemotion::compute::shutdown();
         break;
     case PF_Cmd_PARAMS_SETUP:

@@ -32,6 +32,18 @@ Adobe signing. Test installation in Creative Cloud Desktop, opening the panel
 and applying an effect in Premiere before claiming compatibility. Use the
 commercial release process below for distribution.
 
+## Optional commercial signing
+
+On the Windows certificate workstation, use the commercial command below with
+`--sign-with-timestamp https://<approved-rfc3161-service>/<path>` and a Windows
+SDK SignTool on PATH. The certificate store must contain the exact manifest
+publisher. SignTool signs with SHA-256, requests an RFC3161 timestamp and checks
+the signed file. The builder then compares the normalized PE image, verifies
+the trusted Windows certificate thumbprint and reads back all embedded files.
+Missing timestamps, altered bytes, development packages and mismatched signers
+fail the build. Distribute only after testing the final signed bytes. Omitting
+the option leaves the existing unsigned workflow unchanged.
+
 ## Development status
 
 **Development candidate, not customer certified.** This round adds an original Win32 setup front end and actual package/Ed25519 verification tooling. No release is published, no signing key is committed, and no customer's Premiere installation is changed. The setup executable must be compiled on Windows against the exact verified release directory. It is not the `downloads/windows-x64` local compiler launcher. That launcher requires a customer SDK/compiler and copies a development effect directly to MediaCore, so it is unsuitable for production distribution. The existing `.ccx` assembled by simply renaming a ZIP is likewise not UDT-certified. The standard v5 gate remains unchanged. The explicit hybrid v6 release gate described below rejects missing, unreviewed, mismatched or unsigned-commercial addon artifacts.

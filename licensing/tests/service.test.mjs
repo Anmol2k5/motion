@@ -23,11 +23,11 @@ const clockStart = 1800000000;
 const newToken = () => randomBytes(32).toString('base64url');
 const keys = () => generateKeyPairSync('ed25519');
 
-function fixture({ dbFile = ':memory:', time = clockStart, options = {}, limits, credentials } = {}) {
+function fixture({ dbFile = ':memory:', time = clockStart, testMode = true, options = {}, limits, credentials } = {}) {
   const db = openDatabase(dbFile);
   const creds = credentials ?? { keySeed: randomBytes(32), signing: { privateKey: keys().privateKey, kid: 'test-v1' }, adminToken: newToken(), paymentSecret: newToken() };
   let now = time;
-  const payments = { secret: creds.paymentSecret, checkoutUrl: 'https://statemotion-example.lemonsqueezy.com/checkout/buy/8b19d1a6-5413-4e50-a239-bf489e6d934e', storeId: 314, variantId: 271, testMode: true };
+  const payments = { secret: creds.paymentSecret, checkoutUrl: 'https://statemotion-example.lemonsqueezy.com/checkout/buy/8b19d1a6-5413-4e50-a239-bf489e6d934e', storeId: 314, variantId: 271, testMode };
   const config = { offlineSeconds: 600, trialSeconds: 900, deviceLimit: 2, payments, ...options };
   const store = createStore({ db, signing: creds.signing, keySeed: creds.keySeed, clock: () => now, config });
   const srv = createLicenseServer({ store, adminToken: creds.adminToken, limits });
@@ -330,4 +330,35 @@ test('active seats remain visible and manageable after more than 100 device tran
     f.store.adminDeactivate({licenseId,activationId:activations[0].id});
     assert.ok(f.store.adminInspect({licenseId}).activations.every(a=>!a.active));
   } finally { await f.close(); }
+});
+
+test('read-only merchant reconciliation checks paid order, linked activation and signed lease', async()=>{
+  const {checkOrder}=await import('../scripts/verify-paid-order.mjs');
+  const f=fixture({testMode:false});
+  try {
+    const checkout=f.store.checkout();
+    const raw=Buffer.from(webhookPayload(f,'701','order_created',checkout.claimId,{
+      test_mode:false,total:100,first_order_item:{variant_id:271,test_mode:false}
+    }));
+    f.store.webhook({raw,eventHeader:'order_created',signature:createHmac('sha256',f.creds.paymentSecret).update(raw).digest('hex')});
+    const {licenseKey}=f.store.claim(checkout);
+    const {activationToken,lease}=f.store.activate({licenseKey,deviceId:A});
+    const inputs={orderId:'701',storeId:314,variantId:271,deviceId:A,lease,
+      publicKeys:{'test-v1':f.store.publicSigningKey.rawPublicKey}};
+    const check=(changes={},attributes={})=>checkOrder(f.db,{...inputs,...changes},'dummy',async(url,opts)=>{
+      assert.equal(url,'https://api.lemonsqueezy.com/v1/orders/701');
+      assert.equal(opts.redirect,'error');
+      const order=JSON.parse(raw);
+      Object.assign(order.data.attributes,attributes);
+      return {ok:true,json:async()=>order};
+    },f.now);
+    const before=f.db.prepare('SELECT total_changes() AS n').get().n;
+    assert.equal((await check()).activePaidLease,true);
+    for(const attrs of [{test_mode:true},{total:0},{refunded:true},{customer_id:42},{store_id:99}])
+      await assert.rejects(check({},attrs));
+    await assert.rejects(check({deviceId:B}));
+    assert.equal(f.db.prepare('SELECT total_changes() AS n').get().n,before);
+    f.store.deactivate({activationToken,deviceId:A});
+    await assert.rejects(check());
+  } finally {await f.close();}
 });

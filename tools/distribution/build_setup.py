@@ -3,7 +3,7 @@
 
 Requires Windows x64 VS Developer Command Prompt on the maintainer machine;
 customers need only the signed StateMotion-Setup.exe.
-No signing, publishing, host installation or private credential access occurs.
+Optional signing uses the pinned Windows certificate store entry and an RFC3161 timestamp.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 import sys
 
 import release
@@ -104,7 +105,36 @@ def verify_embedded(target, snapshot):
         free(module)
 
 
-def build(directory, expected, output, allow_host_validation=False):
+def check_signed_image(original,signed):
+    before,already_signed=release.pe_image(original,'exe')
+    after,has_signature=release.pe_image(signed,'exe')
+    if already_signed or not has_signature or after != before+b'\0'*(-len(before)%8):
+        raise ValueError('Unexpected image changes while signing Setup')
+
+
+def sign_setup(target, original, manifest, timestamp_url, snapshot):
+    publisher=manifest.get('publisherThumbprint')
+    if manifest.get('channel')!='commercial' or not publisher or not release.THUMBPRINT.fullmatch(publisher):
+        raise ValueError('Only a verified commercial build may be signed')
+    url=urlsplit(timestamp_url)
+    if url.scheme!='https' or not url.hostname or url.username is not None or url.fragment or url.query:
+        raise ValueError('Specify a trusted HTTPS RFC3161 timestamp service')
+    tool=shutil.which('signtool.exe')
+    if not tool:
+        raise ValueError('Windows SDK SignTool missing')
+    for args in (['sign','/sha1',publisher,'/fd','SHA256','/tr',timestamp_url,'/td','SHA256'],
+                 ['verify','/pa','/all','/tw']):
+        subprocess.run([tool,*args,str(target)],check=True,timeout=180,stdout=sys.stderr)
+    signed=release.read_file(target,release.MAX_ARCHIVE+16*1024*1024)
+    check_signed_image(original,signed)
+    release.verify_authenticode(target,publisher)
+    verify_embedded(target,snapshot)
+    if target.read_bytes()!=signed:
+        raise ValueError('Setup changed during signature verification')
+    return signed
+
+
+def build(directory, expected, output, allow_host_validation=False, timestamp_url=None):
     if os.name != 'nt':
         raise ValueError('Native setup EXE compilation requires Windows x64 Visual Studio developer tools')
     source_info, _ = release.source(release.ROOT)
@@ -147,22 +177,28 @@ def build(directory, expected, output, allow_host_validation=False):
             binary=release.read_file(target,release.MAX_ARCHIVE + 16*1024*1024); _, signed=release.pe_image(binary,'exe')
             if signed: raise ValueError('Unexpected embedded signature on locally compiled setup')
             imports=release.require_resolvable_imports(binary,'exe')
+            signing='UNSIGNED_INTERNAL_BUILD'
+            if timestamp_url is not None:
+                binary=sign_setup(target,binary,manifest,timestamp_url,snapshot)
+                signing='VERIFIED_AUTHENTICODE_TIMESTAMPED'
             (staging/'SETUP-BUILD-INFO.json').write_bytes(release.json_bytes({'source':source_info,'hostValidation':manifest['channel']=='host-validation',
                 'manifestSha256':expected,'setupSha256':release.sha(binary),'setupBytes':len(binary),'imports':imports,
-                'pinHeaderSha256':release.sha(header),'authenticode':'UNSIGNED_INTERNAL_BUILD','hostInstallerTest':'NOT_YET_TESTED'}))
+                'pinHeaderSha256':release.sha(header),'authenticode':signing,'hostInstallerTest':'NOT_YET_TESTED'}))
         if output.exists() or output.is_symlink(): raise ValueError('Output path now exists; refusing replacement')
         staging.rename(output)
     finally:
         if staging.exists(): shutil.rmtree(staging)
-    return {'output':str(output),'sha256':release.sha(binary),'hostInstallerTest':'NOT_YET_TESTED','signing':'UNSIGNED_INTERNAL_BUILD'}
+    return {'output':str(output),'sha256':release.sha(binary),'hostInstallerTest':'NOT_YET_TESTED','signing':signing}
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--directory',type=Path,required=True);p.add_argument('--trusted-manifest-sha256',required=True)
     p.add_argument('--output',type=Path,required=True);p.add_argument('--allow-host-validation',action='store_true')
+    p.add_argument('--sign-with-timestamp',metavar='HTTPS_URL',
+                   help='Sign a commercial setup with the manifest publisher and timestamp server')
     args=p.parse_args()
-    try: sys.stdout.buffer.write(release.json_bytes(build(args.directory,args.trusted_manifest_sha256,args.output,args.allow_host_validation)))
+    try: sys.stdout.buffer.write(release.json_bytes(build(args.directory,args.trusted_manifest_sha256,args.output,args.allow_host_validation,args.sign_with_timestamp)))
     except (ValueError,OSError,TypeError,subprocess.SubprocessError) as e: p.exit(1,f'Setup build failed: {e}\n')
 
 if __name__=='__main__':main()

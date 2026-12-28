@@ -205,6 +205,21 @@ class PolicyTests(unittest.TestCase):
         commercial={**version,'stage':'release'}
         self.assertEqual(release.native_component_version({'componentVersion':commercial},commercial=True),commercial)
 
+    def test_setup_signing_preserves_program_and_requires_commercial_channel(self):
+        original=fake_imports(['KERNEL32.dll'],kind='exe')
+        signed=fake_signed(original)
+        build_setup.check_signed_image(original,signed)
+        changed=bytearray(signed)
+        changed[512]^=1
+        for invalid in [original,bytes(changed),signed+b'extra']:
+            with self.assertRaises(ValueError):
+                build_setup.check_signed_image(original,invalid)
+        with self.assertRaisesRegex(ValueError,'commercial'):
+            build_setup.sign_setup(None,original,{'channel':'host-validation'},'https://example.org',{})
+        for url in ['http://example.org','https://u:p@example.org/']:
+            with self.assertRaisesRegex(ValueError,'HTTPS'):
+                build_setup.sign_setup(None,original,{'channel':'commercial','publisherThumbprint':'A'*40},url,{})
+
     def test_license_and_activation_pins_and_imports(self):
         pins={'publicKeyPinSha256':'d'*64,'cryptoLibSha256':'e'*64}
         self.assertEqual(release.licensing_identity({'licenseProfile':'commercial','licensing':pins}),pins)
