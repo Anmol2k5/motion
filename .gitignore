@@ -83,3 +83,6 @@ statemotion-premiere-plugin-build-spec.md
 
 dist/
 node_modules/
+
+# Python release tooling creates bytecode before checking repository status.
+__pycache__/
