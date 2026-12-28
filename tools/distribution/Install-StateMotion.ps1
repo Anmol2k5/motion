@@ -82,6 +82,13 @@ function Assert-ReleasePackage {
         if ($digest -cne $TrustedManifestSha256.ToLowerInvariant()) { throw 'Release manifest hash mismatch.' }
         $manifest = ([Text.UTF8Encoding]::new($false,$true)).GetString($bytes) | ConvertFrom-Json
     } finally { $manifestFile.Dispose() }
+    if ($manifest.panelProfile -eq 'internal-2602') {
+        if (-not $AllowHostValidation -or $manifest.channel -ne 'host-validation' -or
+            $manifest.licenseProfile -ne 'development' -or $manifest.minimumPremiere -ne '26.0.2') {
+            throw 'Internal 26.0.2 testing requires a dedicated development package.'
+        }
+        $PanelId = 'io.github.anmol2k5.statemotion.internalqa2602'
+    }
     if ($manifest.schemaVersion -ne 1 -or $manifest.product -ne $Product -or $manifest.target -ne 'windows-x64' -or
         $manifest.effectMatchName -ne $Match -or $manifest.panelId -ne $PanelId -or
         $manifest.version -notmatch '^((0|[1-9][0-9]{0,5})\.){2}(0|[1-9][0-9]{0,5})$' -or

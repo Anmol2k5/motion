@@ -25,6 +25,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 MATCH_NAME = 'AE.io.github.anmol2k5.statemotion.effect'
 PANEL_ID = 'io.github.anmol2k5.statemotion.panel'
+QA_ID = 'io.github.anmol2k5.statemotion.internalqa2602'
+QA_MARKER = b'STATEMOTION-INTERNAL-2602-QA-ONLY-NOT-FOR-DISTRIBUTION'
 HYBRID_ADDON = 'addons/win/x64/statemotion-license.uxpaddon'
 HYBRID_NAME = 'statemotion-license.uxpaddon'
 MAX_FILE = 128 * 1024 * 1024
@@ -172,12 +174,24 @@ def safe_zip(blob: bytes) -> dict[str, bytes]:
     return entries
 
 
-def panel_identity(entries, expected, *, hybrid=False):
+def qa_manifest(base):
+    label = 'StateMotion Internal 26.0.2 QA'
+    return {**base,'id':QA_ID,'name':label,
+            'host':{'app':'premierepro','minVersion':'26.0.2'},
+            'entrypoints':[{**base['entrypoints'][0],'id':'statemotion.internalqa2602.panel','label':label}]}
+
+
+def panel_identity(entries, expected, *, hybrid=False, qa=False):
+    panel_id = QA_ID if qa else PANEL_ID
+    if qa and (hybrid or expected != qa_manifest(get_panel_manifest(ROOT))):
+        fail('Unexpected 26.0.2 QA manifest')
+    if (QA_MARKER in entries.get('dist/main.js',b'')) != qa:
+        fail('Panel bundle and QA profile disagree')
     if 'manifest.json' not in entries:
         fail('CCX/ZIP must contain manifest.json at its root')
     manifest = load_json(entries['manifest.json'])
     host = manifest.get('host')
-    if (manifest.get('manifestVersion') != (6 if hybrid else 5) or manifest.get('id') != PANEL_ID or
+    if (manifest.get('manifestVersion') != (6 if hybrid else 5) or manifest.get('id') != panel_id or
             not isinstance(host, dict) or host.get('app') != 'premierepro' or
             not isinstance(manifest.get('version'), str) or not VERSION.fullmatch(manifest['version']) or
             manifest.get('version') != expected.get('version') or host != expected.get('host') or
@@ -191,16 +205,16 @@ def panel_identity(entries, expected, *, hybrid=False):
     main = manifest.get('main')
     if not isinstance(main, str) or not entries.get(main) or not entries.get('dist/main.js') or not entries.get('dist/main.css'):
         fail('Panel payload missing executable entry assets')
-    return {'id': PANEL_ID, 'version': manifest['version'], 'minimumPremiere': host['minVersion']}
+    return {'id': panel_id, 'version': manifest['version'], 'minimumPremiere': host['minVersion']}
 
 
 def file_map(entries):
     return {name: {'sha256': sha(data), 'bytes': len(data)} for name, data in sorted(entries.items())}
 
 
-def validate_panel(blob, expected, receipt, *, hybrid=False):
+def validate_panel(blob, expected, receipt, *, hybrid=False, qa=False):
     entries = safe_zip(blob)
-    identity = panel_identity(entries, expected, hybrid=hybrid)
+    identity = panel_identity(entries, expected, hybrid=hybrid, qa=qa)
     expected_files = expect_dict(receipt.get('files'), 'panel receipt files')
     if not expected_files or file_map(entries) != expected_files:
         missing = set(expected_files) - set(entries)
@@ -582,6 +596,13 @@ def assemble(args):
         fail('Supply the actual UDT-generated .ccx package, not the development ZIP')
     panel = read_file(args.panel, MAX_ARCHIVE)
     hybrid = bool(args.hybrid_panel)
+    qa = args.qa_2602
+    if qa:
+        if args.channel != 'host-validation' or hybrid:
+            fail('26.0.2 testing requires the separate host-validation profile')
+        panel_manifest = qa_manifest(panel_manifest)
+    if receipt.get('packageSha256') is not None and receipt['packageSha256'] != sha(panel):
+        fail('CCX bytes do not match the packaging receipt')
     hybrid_args = (args.hybrid_addon_original,args.hybrid_addon_evidence,args.udt_evidence)
     if hybrid:
         if not all(hybrid_args): fail('Explicit hybrid mode requires original addon, its receipt and actual UDT packaging evidence')
@@ -592,7 +613,7 @@ def assemble(args):
         if any(hybrid_args): fail('Hybrid inputs require explicit --hybrid-panel')
         if receipt.get('kind') != 'fresh-lockfile-panel-build' or receipt.get('source') != source_info or receipt.get('contract') != contract:
             fail('Panel build evidence is missing, stale, or mismatched')
-        panel_info = validate_panel(panel, panel_manifest, receipt)
+        panel_info = validate_panel(panel, panel_manifest, receipt, qa=qa)
         if receipt.get('panel') != panel_info:
             fail('Panel provenance identity mismatch')
         public_panel_receipt={'kind':'fresh-lockfile-panel-build','source':source_info,'contract':contract,'panel':panel_info,
@@ -699,8 +720,8 @@ def assemble(args):
                                            'gates':{gate:'PASS' for gate in HOST_GATES},
                                            'privateHostReceiptSha256':sha(host_blob)})
     manifest = {'schemaVersion':1, 'product':'StateMotion', 'effectMatchName':MATCH_NAME,
-                'target':'windows-x64', 'channel':args.channel, 'licenseProfile':profile, 'panelProfile':'hybrid' if hybrid else 'standard', 'version':version, 'panelVersion':panel_info['version'], 'nativeComponentVersion':native_version,
-                'minimumPremiere':panel_info['minimumPremiere'], 'panelId':PANEL_ID,
+                'target':'windows-x64', 'channel':args.channel, 'licenseProfile':profile, 'panelProfile':'internal-2602' if qa else 'hybrid' if hybrid else 'standard', 'version':version, 'panelVersion':panel_info['version'], 'nativeComponentVersion':native_version,
+                'minimumPremiere':panel_info['minimumPremiere'], 'panelId':panel_info['id'],
                 'source':source_info, 'contract':contract, 'publisherThumbprint':signer,
                 'hostValidation': 'operator-certified' if args.channel == 'commercial' else 'NOT_YET_TESTED',
                 'artifacts': {kind: artifact(data, ARTIFACT_FILES[kind]) for kind,data in files.items()}}
@@ -745,8 +766,11 @@ def verify_directory(directory: Path, expected: str):
     if sha(manifest_bytes) != require_sha(expected, 'trusted release manifest'):
         fail('Release manifest SHA-256 mismatch')
     manifest = expect_dict(load_json(manifest_bytes), 'release manifest')
+    qa = manifest.get('panelProfile') == 'internal-2602'
+    if qa and (manifest.get('channel') != 'host-validation' or manifest.get('licenseProfile') != 'development'):
+        fail('26.0.2 QA packages require internal development builds')
     if (manifest.get('schemaVersion') != 1 or manifest.get('product') != 'StateMotion' or manifest.get('target') != 'windows-x64' or
-            manifest.get('effectMatchName') != MATCH_NAME or manifest.get('panelId') != PANEL_ID or
+            manifest.get('effectMatchName') != MATCH_NAME or manifest.get('panelId') != (QA_ID if qa else PANEL_ID) or
             manifest.get('channel') not in ('commercial','host-validation') or not VERSION.fullmatch(str(manifest.get('version',''))) or
             not VERSION.fullmatch(str(manifest.get('minimumPremiere',''))) or not VERSION.fullmatch(str(manifest.get('panelVersion','')))):
         fail('Unsupported release manifest')
@@ -761,7 +785,7 @@ def verify_directory(directory: Path, expected: str):
     if manifest.get('licenseProfile') not in ('development','commercial'):
         fail('Invalid native build licensing profile')
     panel_profile=manifest.get('panelProfile','standard')
-    if panel_profile not in ('standard','hybrid') or (panel_profile=='hybrid' and manifest['licenseProfile']!='commercial'):
+    if panel_profile not in ('standard','hybrid','internal-2602') or (panel_profile=='hybrid' and manifest['licenseProfile']!='commercial'):
         fail('Unknown or unlicensed panel profile')
     hybrid=panel_profile=='hybrid'
     if manifest['channel'] == 'commercial':
@@ -814,7 +838,7 @@ def verify_directory(directory: Path, expected: str):
         for key,digest in sdk.items(): require_sha(digest,key)
     else:
         if panel_receipt.get('kind')!='fresh-lockfile-panel-build': fail('Standard panel requires original v5 build provenance')
-        info = validate_panel(verified['panel'], panel_doc, panel_receipt)
+        info = validate_panel(verified['panel'], panel_doc, panel_receipt, qa=qa)
     if info != panel_receipt.get('panel') or info['version'] != manifest['panelVersion'] or info['minimumPremiere'] != manifest['minimumPremiere']:
         fail('Panel identity inconsistent with release')
     if native_receipt.get('imports') is not None and native_receipt['imports'] != pe_imports(verified['native']):
@@ -879,6 +903,7 @@ def main():
     p.add_argument('--privacy', type=Path)
     p.add_argument('--installation-guide', type=Path)
     p.add_argument('--publisher-thumbprint')
+    p.add_argument('--qa-2602',action='store_true')
     p.add_argument('--hybrid-panel', action='store_true')
     p.add_argument('--hybrid-addon-original',type=Path)
     p.add_argument('--hybrid-addon-evidence',type=Path)

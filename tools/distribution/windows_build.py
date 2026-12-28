@@ -16,7 +16,7 @@ TOOLS = ROOT / 'tools/distribution'
 CCX = TOOLS / 'ccx'
 
 
-def check_ccx(blob, entries, manifest, evidence):
+def check_ccx(blob, entries, manifest, evidence, *, qa=False):
     if release.file_map(entries) != evidence['files']:
         raise ValueError('Staged panel differs from the clean build')
     # Adobe emits JSON.stringify(manifest, null, 2) without the source newline.
@@ -25,17 +25,26 @@ def check_ccx(blob, entries, manifest, evidence):
     receipt = dict(evidence, files=release.file_map(expected),
                    packageTool='@adobe/uxp-devtools-core@1.2.0 offline',
                    packageSha256=release.sha(blob), hostValidation='NOT_YET_TESTED')
-    release.validate_panel(blob, manifest, receipt)
+    release.validate_panel(blob, manifest, receipt, qa=qa)
     return receipt
 
 
-def build_ccx(out):
+def build_ccx(out, *, qa=False):
     evidence = release.panel_evidence(ROOT, out/'source-panel.json')
     entries = release.safe_zip(release.read_file(ROOT/'dist/statemotion-panel-dev.zip', release.MAX_ARCHIVE))
     manifest = release.get_panel_manifest(ROOT)
     if release.file_map(entries) != evidence['files']:
         raise ValueError('Dev package changed during staging')
     release.panel_identity(entries, manifest)
+    if qa:
+        stage_tool = ROOT/'src/statemotion/panel/tools/stage-internal-panel.mjs'
+        stage = json.loads(subprocess.check_output(['node',stage_tool,'statemotion-internal-2602-'+out.name],cwd=ROOT))
+        directory = Path(stage['outputDirectory'])/'panel'
+        entries = {name: release.read_file(directory/name) for name in entries}
+        manifest = release.qa_manifest(manifest)
+        if stage['sourceCommit'] != evidence['source']['commit'] or stage['files'] != release.file_map(entries):
+            raise ValueError('Internal stage does not match the current checkout')
+        evidence = dict(evidence,files=stage['files'],panel=release.panel_identity(entries,manifest,qa=True))
     npm = 'npm.cmd' if os.name == 'nt' else 'npm'
     env = dict(os.environ)
     env.setdefault('npm_config_cache', str(ROOT/'build/distribution/npm-cache'))
@@ -48,9 +57,9 @@ def build_ccx(out):
             with path.open('xb') as f:
                 f.write(data)
         subprocess.run(['node', CCX/'package.cjs', stage/'manifest.json', temp], check=True, timeout=120)
-        package = Path(temp)/(release.PANEL_ID+'_premierepro.ccx')
+        package = Path(temp)/(manifest['id']+'_premierepro.ccx')
         blob = release.read_file(package, release.MAX_ARCHIVE)
-        receipt = check_ccx(blob, entries, manifest, evidence)
+        receipt = check_ccx(blob, entries, manifest, evidence, qa=qa)
     if release.source(ROOT) != (receipt['source'],receipt['contract']):
         raise ValueError('Source changed during packaging')
     (out/'ccx-evidence.json').write_bytes(release.json_bytes(receipt))
@@ -76,7 +85,7 @@ def find_sdk(explicit, roots):
     return candidates.pop()
 
 
-def build_windows(out, panel, sdk):
+def build_windows(out, panel, sdk, *, qa=False):
     env = dict(os.environ, STATEMOTION_SDK=str(sdk))
     result = subprocess.run(['node','tools/build-native.mjs','--toolset=v143'], cwd=ROOT,
                             env=env, check=True, stdout=subprocess.PIPE)
@@ -87,7 +96,7 @@ def build_windows(out, panel, sdk):
         raise ValueError('Missing Premiere effect entry point')
     receipt = Path(native['runDir'])/'evidence.json'
     package = out/'release'
-    result = subprocess.run([sys.executable, TOOLS/'release.py','assemble','--channel','host-validation',
+    result = subprocess.run([sys.executable, TOOLS/'release.py','assemble','--channel','host-validation',*(['--qa-2602'] if qa else []),
                              '--panel',panel,'--panel-evidence',out/'ccx-evidence.json',
                              '--native',binary,'--native-original',binary,'--native-evidence',receipt,
                              '--installer',TOOLS/'Install-StateMotion.ps1','--output',package],
@@ -105,6 +114,7 @@ def build_windows(out, panel, sdk):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--panel-only',action='store_true')
+    parser.add_argument('--qa-2602',action='store_true',help='Isolated internal Premiere 26.0.2 test build')
     parser.add_argument('--sdk',default=os.environ.get('STATEMOTION_SDK'))
     args = parser.parse_args()
     source,_ = release.source(ROOT)
@@ -135,9 +145,9 @@ def main():
     builds.mkdir(exist_ok=True, parents=True)
     out = Path(tempfile.mkdtemp(prefix=source['commit'][:10]+'-', dir=builds))
     print('Build directory',out, flush=True)
-    panel = build_ccx(out)
+    panel = build_ccx(out, qa=args.qa_2602)
     if not args.panel_only:
-        build_windows(out,panel,sdk)
+        build_windows(out,panel,sdk,qa=args.qa_2602)
 
 
 if __name__ == '__main__':

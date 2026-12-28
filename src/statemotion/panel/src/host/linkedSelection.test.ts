@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {videoSelection} from './videoSelection.ts';
 import {installDom,TestElement} from '../testing/dom.ts';
 import {UxpHostBridge} from './uxpHost.ts';
 import {PremiereAdapter} from './premiereAdapter.ts';
@@ -67,3 +68,14 @@ const failed=await unavailable.applyPresetToSelection(BUNDLED_PRESETS[0]);
 assert.equal(failed.failed.length,1);
 assert.match(failed.reasons[failed.failed[0]],/Native keyframes/);
 assert.equal(commits,105);
+
+const unsupported=async():Promise<never>=>{throw Error('Unsupported host operation')};
+const legacyVideo={...item,getMediaType:unsupported,createAddVideoTransitionAction:()=>assert.fail('inspection only')};
+const legacyAudio={...audio,getMediaType:unsupported};
+const validTrack={getVideoTrack:async()=>({getMediaType:async()=>'VIDEO'})};
+assert.deepEqual(await videoSelection(validTrack,[legacyAudio,legacyVideo,item]),[legacyVideo,item]);
+assert.deepEqual(await videoSelection({getVideoTrack:unsupported},[legacyAudio,legacyVideo]),[legacyVideo]);
+const emptyGuid=async()=>'00000000-0000-0000-0000-000000000000';
+assert.deepEqual(await videoSelection({getVideoTrack:async()=>({getMediaType:emptyGuid})},[{...audio,getMediaType:emptyGuid}]),[]);
+assert.deepEqual(await videoSelection(validTrack,[{...legacyVideo,getMediaType:audio.getMediaType}]),[]);
+assert.equal(audioReads,0);

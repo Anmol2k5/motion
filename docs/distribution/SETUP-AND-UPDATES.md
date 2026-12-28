@@ -17,6 +17,13 @@ directory. Keep build logs private. This development profile omits commercial
 activation. Windows policy can block unsigned scripts. Use a signed build where
 required. Never change system policy to run the test installer.
 
+For an isolated Premiere 26.0.2 test, run `Build-StateMotion.cmd --qa-2602`.
+The separate panel ID, internal marker and 26.0.2 minimum are accepted only
+for the development host-validation channel. The native effect still uses
+the same MediaCore location, so test on a machine without an existing
+StateMotion installation. This does not certify the earlier host APIs.
+Append `--qa-2602` to the panel-only command for the matching internal CCX.
+
 For the panel alone run `python tools/distribution/windows_build.py --panel-only`.
 The pinned Adobe UXP DevTools Core offline packager serializes manifest.json
 without a final newline. The build checks that serialization and all other files

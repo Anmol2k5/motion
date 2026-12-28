@@ -1,6 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+set "PROFILE="
+if /i "%~1"=="--qa-2602" set "PROFILE=--qa-2602"
 if /i "%VSCMD_ARG_TGT_ARCH%"=="x64" goto build
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" goto novs
@@ -12,10 +14,10 @@ if errorlevel 1 goto failed
 cd /d "%~dp0"
 where py.exe >nul 2>nul
 if errorlevel 1 goto python
-py -3 tools\distribution\windows_build.py
+py -3 tools\distribution\windows_build.py %PROFILE%
 goto result
 :python
-python tools\distribution\windows_build.py
+python tools\distribution\windows_build.py %PROFILE%
 :result
 if errorlevel 1 goto failed
 pause

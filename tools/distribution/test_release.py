@@ -268,6 +268,31 @@ class CLIIntegrationTest(unittest.TestCase):
     def run_cli(self,*args):
         return subprocess.run([sys.executable,'-B',str(CLI),*args],capture_output=True,text=True)
 
+    def test_internal_panel_isolated_from_standard_and_commercial(self):
+        manifest=release.qa_manifest(release.get_panel_manifest(ROOT))
+        entries=release.safe_zip(self.panel.read_bytes())
+        entries['manifest.json']=release.json_bytes(manifest)
+        with self.assertRaises(ValueError):
+            release.panel_identity(entries,manifest,qa=True)
+        entries['dist/main.js']=release.QA_MARKER+b'\n'+entries['dist/main.js']
+        self.panel.write_bytes(zip_bytes(entries.items()))
+        evidence=json.loads(self.panel_receipt.read_bytes())
+        evidence.update(files=release.file_map(entries),panel=release.panel_identity(entries,manifest,qa=True),
+                        packageSha256=release.sha(self.panel.read_bytes()))
+        self.panel_receipt.write_bytes(release.json_bytes(evidence))
+        for flags in (['--channel','commercial','--qa-2602'],['--channel','host-validation']):
+            result=self.run_cli(*self.base_args,*flags)
+            self.assertNotEqual(result.returncode,0)
+            self.assertFalse(self.out.exists())
+        result=self.run_cli(*self.base_args,'--channel','host-validation','--qa-2602')
+        self.assertEqual(result.returncode,0,result.stderr)
+        digest=json.loads(result.stdout)['manifestSha256']
+        package,_=build_setup.package_snapshot(self.out,digest,True)
+        self.assertEqual(package['panelId'],release.QA_ID)
+        self.assertEqual(package['minimumPremiere'],'26.0.2')
+        with self.assertRaises(ValueError):
+            build_setup.package_snapshot(self.out,digest)
+
     def test_cli_fixture_assemble_verify_tamper_and_no_overwrite(self):
         result=self.run_cli(*self.base_args,'--channel','host-validation')
         self.assertEqual(result.returncode,0,result.stderr)
