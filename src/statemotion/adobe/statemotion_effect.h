@@ -20,6 +20,8 @@
 typedef unsigned short PixelType;
 #endif
 
+// Premiere declares PrPixelFormat before AE_EffectPixelFormat.h installs its compatibility alias.
+#include "PrSDKPixelFormat.h"
 #include "entry.h"
 #include "AE_Effect.h"
 #include "AE_EffectCB.h"
