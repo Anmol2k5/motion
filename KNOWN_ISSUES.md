@@ -10,3 +10,5 @@
 - No claim of real host playback, export, save/reopen or customer installation until evidence obtained.
 - **Actual critical blocker:** the prior exact Windows candidate 0035430 discovered/registered but rendered completely black in Premiere 26.0.2; bypass export was nonblack. Original plugin restored by hash. New host-format source candidate is not yet Windows-compiled or host-verified; do not claim repair until real same-frame and motion/alpha export checks pass.
 - Internal 26.0.2 JavaScript QA profile is separately staged, not a supported commercial extension. Actual Adobe UDT is required to test it. The existing installed panel is unrelated.
+
+**2026-12-28 superseding evidence:** module path verification revealed an older duplicate in Premiere PlugIns/Common. Exact 297847a candidate rendered nonblack and translated X/Y in real Premiere; strict identity parity and endpoint timing remain open. Both originals restored. See docs/production/PREMIERE_RETEST_20261228.md.

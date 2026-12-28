@@ -5,3 +5,5 @@
 3. Use official Premiere GPU extension SDK/CUDA or Metal hardware to implement native GPU-resident paths rather than labeling standalone OpenCL host-resident; benchmark both actual Adobe playback/export pathways.
 4. Further feature engineering not completed: arbitrary native AEX independent timing and multisegment curve save/reopen (append-only schema design), safe existing animated-key adaptation and host motion path/retime/nesting validation, source-time upstream-effect checkout, corrected versioned softness migration, advanced 3D perspective/squircle/continuous motion, 150-preset expansion only after real acceptance. Do not overstate current native-keyframe scope.
 5. No GitHub push, remote changes, purchase, sign/deploy or release without new authorization. Current local source and actual artifact receipts retained.
+
+**2026-12-28 superseding evidence:** module path verification revealed an older duplicate in Premiere PlugIns/Common. Exact 297847a candidate rendered nonblack and translated X/Y in real Premiere; strict identity parity and endpoint timing remain open. Both originals restored. See docs/production/PREMIERE_RETEST_20261228.md.
