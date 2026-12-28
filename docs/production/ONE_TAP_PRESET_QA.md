@@ -16,3 +16,39 @@ There is no exact bundled name "Disappear": Soft Exit is the existing 100% → 0
 - Try Drift Away, Dissolve to Right (clip-end), Quiet Fade, Center Bloom and a directional motion preset. Verify intended progress at start/mid/end and compare with same-session bypass. A/B timing, strict identity and alpha/media exports remain release gates.
 - Apply a second preset to the same clip; verify one owned native effect, complete replacement of old values, undo/redo, save/reopen. Test no selection and ambiguous selection without mutation.
 - If the internal profile reports unsupported project lock or action interfaces, stop; do not substitute a simulated host or older installed panel. Return the exact error and obtain a supported Premiere version/UDT for further real testing.
+
+## Linked media regression (after 66c34c5)
+Two independent production entry points incorrectly treated a selected audio
+track item as video. The earlier effect-mode fixture selected only one fresh
+video item. A linked audio+video fixture reproduced the effect panel's report
+of two applied items; a native-keyframe fixture reproduced “Missing compatible
+English Premiere Scale control” on an audio item. Both fixtures failed before
+the fix.
+
+The shared `videoSelection.ts` discriminator now checks the two video-only
+transition API methods on the selected track item without calling either
+method. Adobe's [VideoClipTrackItem API](https://developer.adobe.com/premiere/uxp/ppro-reference/classes/videocliptrackitem)
+documents both methods since 25.6; the [AudioClipTrackItem API](https://developer.adobe.com/premiere/uxp/ppro-reference/classes/audiocliptrackitem)
+does not list them, while both item types expose component chains. Adobe's
+pinned 26.3 type declarations agree. Unknown shapes are not eligible. This
+avoids audio mutation even when the selected clip has linked audio. Native
+bake preview, commit recheck, adjacent-pair review and restore all use the
+same video selection semantics. Runtime capability diagnostics also use them.
+
+The revised production entry-point fixture checks all 105 one-tap cards
+individually and with linked audio, one video effect and one transaction per
+click, no changed audio, and no write for an audio-only selection. Native
+keyframe coverage includes linked A/V review, 30 verified keys, owned
+restore, pair easing, and no access to audio-only track items. These are
+synthetic Premiere host regressions, not real UXP or playback verification.
+
+### Additional real-host test
+Using a disposable synthetic A/V clip with its audio linked, select both
+items normally. Click Soft Exit once: verify exactly one video effect, no
+audio component or audio parameter writes, displayed applied count 1,
+rendered fade, and one Undo restoring only the corresponding video change.
+Repeat with audio-only selection (no changes); repeat Native Keyframes on
+a fresh linked clip, review Scale/Opacity, verify actual keyframes, then
+restore. Check adjacent pair on an existing animated video with linked
+audio. Preserve the 26.3+ production versus 26.0.2 internal distinction and
+the actual loaded AEX proof described above.

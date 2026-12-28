@@ -26,7 +26,7 @@ function newEffect(){
 function newClip(){
  const components:ReturnType<typeof newEffect>[]=[];
  const chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i],createAppendComponentAction:(effect:ReturnType<typeof newEffect>)=>{assert.ok(locked);return {run:()=>components.push(effect)};},createRemoveComponentAction:(effect:ReturnType<typeof newEffect>)=>{assert.ok(locked);return {run:()=>components.splice(components.indexOf(effect),1)};}};
- return {components,async getComponentChain(){return chain;}};
+ return {components,createAddVideoTransitionAction(){throw Error('Not used');},createRemoveVideoTransitionAction(){throw Error('Not used');},async getComponentChain(){return chain;}};
 }
 const sequence={async getSelection(){return {async getTrackItems(){return selected;}};}};
 const project={guid:'one-click-fixture',async getActiveSequence(){return sequence;},lockedAccess(callback:()=>void){assert.ok(!locked);locked=true;try{callback();}finally{locked=false;}},executeTransaction(callback:(compound:any)=>void){assert.ok(locked);const actions:any[]=[];callback({addAction(action:any){actions.push(action);return true;}});for(const action of actions)action.run();transactions++;return true;}};
@@ -49,8 +49,10 @@ const same=(actual:any,expected:any,label:string)=>{
  else if(typeof expected==='number')assert.ok(Math.abs(actual-expected)<1e-8,label+': '+actual+' != '+expected);
  else assert.equal(actual,expected,label);
 };
-for(const preset of BUNDLED_PRESETS){
- const clip=newClip(); selected=[clip];
+for(const linked of [false,true])for(const preset of BUNDLED_PRESETS){
+ const clip=newClip(), audio=newClip();
+ const {createAddVideoTransitionAction:_a,createRemoveVideoTransitionAction:_r,...audioTrackItem}=audio;
+ selected=linked?[audioTrackItem,clip]:[clip];
  const before=transactions,createdBefore=creates;
  // A single actual production UI click must attach native effect and write parameters.
  await card(preset.name).click();
@@ -58,6 +60,7 @@ for(const preset of BUNDLED_PRESETS){
  assert.equal(transactions,before+1,preset.name+' must commit only one undo transaction');
  assert.equal(creates,createdBefore+1,preset.name+' fresh clip must create one effect');
  assert.equal(clip.components.length,1);
+ assert.equal(audio.components.length,0,'Leave linked audio unchanged');
  assert.equal(lib.recentlyUsed[0],preset.presetId);
  const effect=clip.components[0];
  for(const b of BINDINGS.filter(x=>x.stateOwnership!=='metadata')){
@@ -79,4 +82,23 @@ assert.equal(exitClip.components.length,1);
 assert.equal(native(exitClip.components[0],'transform.opacity.a'),0);
 assert.equal(native(exitClip.components[0],'transform.opacity.b'),100);
 assert.equal(native(exitClip.components[0],'transform.scaleX.b'),100,'Previous scale must be cleared');
-console.log('PASS 105/105 one-click preset card applications through production UXP bridge (synthetic host); fresh effect, atomic params, no selection, replacement and exit/fade endpoints');
+console.log('PASS 105/105 single-video plus 105/105 linked A/V one-click preset card applications through production UXP bridge (synthetic host); fresh effect, atomic params, no selection, replacement and exit/fade endpoints');
+
+// A timeline click commonly selects both linked media track items. Audio exposes
+// component append methods too; it must never receive a video effect.
+const linkedVideo=newClip(), linkedAudio=newClip();
+const {createAddVideoTransitionAction:_add,createRemoveVideoTransitionAction:_remove,...audioOnly}=linkedAudio;
+selected=[audioOnly,linkedVideo];
+const linkedBefore=transactions, linkedCreates=creates;
+await card('Soft Exit').click();
+assert.match(root.textContent,/1 applied, 0 failed, 0 skipped/);
+assert.equal(transactions,linkedBefore+1);
+assert.equal(creates,linkedCreates+1);
+assert.equal(linkedVideo.components.length,1);
+assert.equal(linkedAudio.components.length,0,'Never append a video effect to linked audio');
+selected=[audioOnly];
+await card('Soft Exit').click();
+assert.equal(transactions,linkedBefore+1);
+assert.equal(creates,linkedCreates+1);
+assert.match(root.textContent,/Select a video clip/);
+console.log('PASS linked A/V and audio-only one-click select the video only');

@@ -3,6 +3,7 @@
 import type { premierepro } from '@adobe/premierepro';
 import type { HostBridge, ClipRef } from './premiereAdapter.ts';
 import type { CompatibleContract, ParameterValue } from '../domain/presetSchema.ts';
+import { selectedVideoClips } from './videoSelection.ts';
 import { toNative, toCanonical } from './valueConversion.ts';
 import { BINDINGS, getBinding } from '../../../../../shared/generated/parameterBindings.ts';
 
@@ -57,7 +58,7 @@ export class UxpHostBridge implements HostBridge {
     const selection = await sequence?.getSelection();
     const selected = await selection?.getTrackItems() ?? [];
     const clips: ClipRef[] = [];
-    for (const item of selected) {
+    for (const item of selectedVideoClips(selected)) {
       try {
         const chain = await item.getComponentChain();
         if (typeof chain?.createAppendComponentAction !== 'function') continue;

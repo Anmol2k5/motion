@@ -18,7 +18,7 @@ function effect(opacity:number){
 }
 const first=effect(30),second=effect(80),components=[first,second];
 const chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i],createAppendComponentAction:(next:ReturnType<typeof effect>)=>({run:()=>components.push(next)}),createRemoveComponentAction:(old:ReturnType<typeof effect>)=>({run:()=>components.splice(components.indexOf(old),1)})};
-const item={getComponentChain:async()=>chain};
+const item={createAddVideoTransitionAction(){throw Error('Not used');},createRemoveVideoTransitionAction(){throw Error('Not used');},getComponentChain:async()=>chain};
 const project={getActiveSequence:async()=>({getSelection:async()=>({getTrackItems:async()=>[item]})}),
  lockedAccess:(f:()=>void)=>{locked=true;try{f();}finally{locked=false;}},
  executeTransaction:(f:any)=>{assert.ok(locked);const actions:any[]=[];f({addAction:(a:unknown)=>{actions.push(a);return true;}});actions.forEach(a=>a.run());commits++;return true;},

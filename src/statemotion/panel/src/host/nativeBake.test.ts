@@ -19,7 +19,7 @@ function fixture(){
     createRemoveKeyframeAction:(t:any)=>()=>{p.keys.delete(t.ticks)},createSetValueAction:(k:any)=>()=>{p.base=k.value.value}});
   const component:any={getMatchName:async()=> 'AE.ADBE Motion',getDisplayName:async()=> 'Motion',getParamCount:()=>1,getParam:()=>p};
   const components=[component],chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i]};
-  const item:any={getSpeed:async()=>1,isSpeedReversed:async()=>0,isAdjustmentLayer:async()=>false,getProjectItem:async()=>({isSequence:async()=>false}),
+  const item:any={createAddVideoTransitionAction(){throw Error('Not used')},createRemoveVideoTransitionAction(){throw Error('Not used')},getSpeed:async()=>1,isSpeedReversed:async()=>0,isAdjustmentLayer:async()=>false,getProjectItem:async()=>({isSequence:async()=>false}),
     getInPoint:async()=>time(start),getOutPoint:async()=>time(end),getStartTime:async()=>time('0'),getEndTime:async()=>time(start),
     getComponentChain:async()=>chain,getName:async()=> 'Fixture'};
   let selected=[item],transactions=0,lock=false,playhead='0',afterCommit=()=>{};
@@ -130,3 +130,30 @@ function keyPayload(f:ReturnType<typeof animated>,ticks:string){const k=f.p.keys
  await assert.rejects(f.adapter.reviewPair(pairRequest),/retimed/);assert.equal(f.transactions(),0);
 }
 console.log('PASS adjacent-pair fixture: one insert-only transaction, unchanged original keys/modes, stale and canceled reviews refused, readback failure requests Undo');
+
+// Audio shares many timeline methods, but has none of the video-only methods.
+function linkedAudio(f:ReturnType<typeof fixture>){
+ const {createAddVideoTransitionAction:_a,createRemoveVideoTransitionAction:_r,...audio}=f.item;
+ return {...audio,getName:async()=> 'Linked audio',getComponentChain:async()=>({getComponentCount:()=>0})};
+}
+{
+ const f=fixture(),audio=linkedAudio(f);f.setSelected([audio,f.item]);
+ const r=await f.adapter.review(request);assert.equal(r.totalKeys,30);
+ const result=await f.adapter.commit(r);assert.equal(result.verified,true);
+ assert.equal(f.transactions(),1);
+ assert.equal((await f.adapter.restore(result.receipt,['Scale'])).verified,true);
+ assert.equal(f.transactions(),2);
+}
+{
+ const f=fixture();f.setSelected([linkedAudio(f)]);
+ await assert.rejects(f.adapter.review(request),/ordinary video clips/);
+ assert.equal(f.transactions(),0);
+}
+{
+ const f=animated();f.setSelected([linkedAudio(f),f.item]);
+ const r=await f.adapter.reviewPair(pairRequest);assert.equal(r.originalCount,4);
+ assert.equal((await f.adapter.commitPair(r)).verified,true);
+ assert.equal(f.transactions(),1);
+}
+
+console.log('PASS linked video/audio bake, verified restore, pair easing and audio-only refusal; video-only actions');

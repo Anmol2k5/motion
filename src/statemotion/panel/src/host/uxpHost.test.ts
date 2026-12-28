@@ -28,7 +28,7 @@ const chain = {
   getComponentAtIndex(index: number) { return components[index]; },
   createAppendComponentAction(next: any) { return { run: () => components.push(next) }; },
 };
-const item = { async getComponentChain() { return chain; } };
+const item = { createAddVideoTransitionAction(){throw Error('Not used');},createRemoveVideoTransitionAction(){throw Error('Not used');},async getComponentChain() { return chain; } };
 const project = {
   async getActiveSequence() {
     return {
