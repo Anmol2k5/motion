@@ -130,7 +130,7 @@ export class PremiereAdapter {
             if(clip.effectId&&selected.length!==1)throw new Error('Select a single effect instance');
             if(!(await this.host.hasStateMotionEffect(clip))){
               if(clip.effectId)throw new Error('Effect instance changed');
-              await this.host.applyEffect(clip);
+              try{await this.host.applyEffect(clip);}catch{throw new EffectUnavailable();}
             }
             await this.assertCompatible(clip);
             for(const [id,value] of Object.entries(values)){
@@ -140,7 +140,7 @@ export class PremiereAdapter {
             for(const [id,value] of Object.entries(values))await this.host.writeLogical(clip,id,value);
           });
           report.applied.push(clip.clipId);
-        }catch(error){report.failed.push(clip.clipId);report.reasons[clip.clipId]=error instanceof ContractIncompatible||error instanceof ContractReadOnly?'Contract incompatible':error instanceof Error&&error.message==='Selection changed'?'Selection changed':'Operation failed; no staged changes were committed';}
+        }catch(error){report.failed.push(clip.clipId);report.reasons[clip.clipId]=error instanceof EffectUnavailable?'Cannot add StateMotion. Check the native effect in Premiere Effects or switch to Native keyframes.':error instanceof ContractIncompatible||error instanceof ContractReadOnly?'Contract incompatible':error instanceof Error&&error.message==='Selection changed'?'Selection changed':'Operation failed; no staged changes were committed';}
       }
       return report;
     });
@@ -233,6 +233,7 @@ export class PremiereAdapter {
   }
 }
 
+class EffectUnavailable extends Error {}
 export class ContractIncompatible extends Error {
   constructor(public reasons: string[]) { super('Contract incompatible: ' + reasons.join('; ')); }
 }

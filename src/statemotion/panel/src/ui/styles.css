@@ -153,7 +153,7 @@ body {
 .sm-input-unit { color: var(--sm-accent); margin-left: 2px; }
 
 /* Old UI specific to Manage/Library so things don't break */
-.sm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; padding: 12px; }
+.sm-grid { display:flex; flex-flow:row wrap; flex-wrap:wrap; flex-direction:row; gap: 8px; padding: 12px; }
 .sm-list { display: flex; flex-direction: column; gap: 4px; padding: 12px; }
 .sm-card { background: var(--sm-bg-2); border: 1px solid var(--sm-border); border-radius: 6px; padding: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
 .sm-card:focus-visible { outline: 1px solid var(--sm-focus); outline-offset: 1px; }
@@ -214,7 +214,7 @@ button:focus, input:focus, select:focus, .sm-card:focus { outline: 2px solid var
 .sm-current { flex: 1; min-width: 72px; font-size: 14px; }
 .sm-toolbar .sm-select { width: 90px; }
 .sm-catalog .sm-operation-status:empty { display: none; }
-.sm-catalog .sm-grid { grid-template-columns: repeat(auto-fill,minmax(120px,1fr)); padding: 4px; }
+.sm-catalog .sm-grid { padding: 4px; }
 .sm-catalog .sm-card { min-width: 0; padding: 4px; border-color: transparent; background: transparent; }
 .sm-card:hover { border-color: #9352dc; }
 .sm-card svg { width: 100%; border-radius: 5px; border: 1px solid #404046; }
@@ -321,7 +321,7 @@ button:focus, input:focus, select:focus, .sm-card:focus { outline: 2px solid var
 .sm-browser { min-height:0; }
 .sm-grid { gap:6px; }
 .sm-catalog .sm-grid { padding:4px 1px; }
-.sm-grid .sm-card { padding:3px; gap:3px; }
+.sm-grid .sm-card { flex-grow:1; flex-shrink:1; max-width:222px; padding:3px; gap:3px; }
 .sm-card[data-selected="true"] { border-color:#b483ff; background:#382b4c; }
 .sm-card[data-selected="true"] .sm-card-name { color:#e0c7ff; }
 .sm-card svg { background:#222229; }

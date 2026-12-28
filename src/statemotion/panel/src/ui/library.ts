@@ -43,10 +43,10 @@ export class LibraryView {
   let refreshId=0;
   let loaded:StateMotionPreset[]|undefined;
   const size=el('input',{type:'range',min:'78',max:'222',step:'8',value:String(this.tileSize),'aria-label':'Thumbnail size'});
-  const columns=()=> 'repeat(auto-fill,minmax('+this.tileSize+'px,1fr))';
+  const sizeCard=(card:HTMLElement)=>{card.style.flexBasis=this.tileSize+'px';};
   size.addEventListener('input',()=>{
    this.tileSize=Number(size.value);
-   for(const items of grid.querySelectorAll<HTMLElement>('.sm-grid'))items.style.gridTemplateColumns=columns();
+   for(const card of grid.querySelectorAll<HTMLElement>('.sm-grid .sm-card'))sizeCard(card);
   });
   const refresh=async()=>{
    const request=++refreshId;
@@ -90,7 +90,6 @@ export class LibraryView {
     }
     for(const [category,presets] of [...groups].sort(([a],[b])=>a.localeCompare(b))){
      const items=el('div',{class:this.listMode?'sm-list':'sm-grid'});
-     if(!this.listMode)items.style.gridTemplateColumns=columns();
      if(category){
       const section=el('button',{class:'sm-group'});
       const update=()=>{
@@ -98,7 +97,7 @@ export class LibraryView {
        section.setAttribute('aria-expanded',String(open));
        section.textContent=(open?'▾  ':'▸  ')+category+' · '+presets.length;
        if(!open)this.preview.stop();
-       items.style.display=open?'grid':'none';
+       items.style.display=open?'flex':'none';
       };
       section.addEventListener('click',()=>{
        if(this.collapsed.has(category))this.collapsed.delete(category);else this.collapsed.add(category);
@@ -110,6 +109,7 @@ export class LibraryView {
      for(const preset of presets){
      const svg=svgFromString(renderPreviewSvg(preset));
      const card=el('div',{class:'sm-card',tabindex:'0',role:'button','aria-label':preset.name,'data-selected':String(this.selectedId===preset.presetId),title:preset.name},[svg,el('div',{class:'sm-card-name',text:preset.name}),el('div',{class:'sm-card-cat',text:preset.category})]);
+     if(!this.listMode)sizeCard(card);
      const apply=()=>status.run(async()=>{
       const current=()=>generation===this.generation&&request===refreshId&&modeAtRender===this.keyframeMode;
       if(!current())return;
@@ -120,7 +120,10 @@ export class LibraryView {
       if(!current()){status.element.textContent='Preset selection changed; apply again from the current library.';return;}
       if(count<=0){status.element.textContent='Select a video clip before applying a preset.';return;}
       const report=await this.cb.onApply(preset);
-      if(report)status.element.textContent=`${report.applied.length} applied, ${report.failed.length} failed, ${report.skipped.length} skipped. ${report.warning??''}`;
+      if(report){
+       const detail=report.failed.length?report.reasons[report.failed[0]]:'';
+       status.element.textContent=`${report.applied.length} applied, ${report.failed.length} failed, ${report.skipped.length} skipped. ${detail||report.warning||''}`.trim();
+      }
      });
      card.addEventListener('click',apply);card.addEventListener('keydown',event=>{if(event.target===card&&(event.key==='Enter'||event.key===' ')){event.preventDefault();return apply();}});
      const preview=this.preview.controls(svg,preset);
@@ -152,7 +155,7 @@ export class LibraryView {
     effect.setAttribute('aria-pressed',String(!this.keyframeMode));keys.setAttribute('aria-pressed',String(this.keyframeMode));
     explanation.textContent=this.keyframeMode?'Compatible transform and opacity presets · Review on the Timeline tab before writing Premiere keyframes.':'Keyframe-free animation · Requires the native StateMotion effect.';
    };
-   const setMode=(keyframe:boolean)=>{this.keyframeMode=keyframe;this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};update();return refresh();};
+   const setMode=(keyframe:boolean)=>{status.element.textContent='';this.keyframeMode=keyframe;this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};update();return refresh();};
    effect.addEventListener('click',()=>setMode(false));keys.addEventListener('click',()=>setMode(true));
    modeBar.append(effect,keys,explanation);update();
   }

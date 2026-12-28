@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import {installDom,TestElement} from '../testing/dom.ts';
+import {UxpHostBridge} from './uxpHost.ts';
+import {PremiereAdapter} from './premiereAdapter.ts';
+import {startPanel} from '../bootstrap.ts';
+import {MemoryFs} from '../testing/memoryFs.ts';
+import {PresetRepository} from '../domain/presetStorage.ts';
+import {BUNDLED_PRESETS} from '../starter/bundledPresets.ts';
+import {BINDINGS} from '../../../../../shared/generated/parameterBindings.ts';
+let commits=0,locked=false,created=0;
+const index=(id:string)=>BINDINGS.findIndex(b=>b.logicalId===id);
+class PointF{constructor(public x:number,public y:number){}}
+class Color{constructor(public red:number,public green:number,public blue:number,public alpha=1){}}
+function effect(opacity:number){
+ const values=BINDINGS.map(b=>b.nativeType==='POPUP'?Number(b.defaultVal)+1:b.nativeType==='POINT'?new PointF(50,50):b.nativeType==='ANGLE'?Number(b.defaultVal)*180/Math.PI:b.nativeType==='COLOR'?new Color(1,1,1):b.defaultVal);
+ values[index('transform.opacity.a')]=opacity;
+ return {values,getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>BINDINGS.length,getParam(i:number){return {
+  displayName:BINDINGS[i].wireName,getStartValue:async()=>({value:{value:values[i]}}),createKeyframe(v:unknown){assert.ok(locked);return v;},createSetValueAction(v:never){assert.ok(locked);return {run:()=>values[i]=v};},
+ }}};
+}
+const components:ReturnType<typeof effect>[]=[];
+const chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i],createAppendComponentAction:(next:ReturnType<typeof effect>)=>({run:()=>components.push(next)}),createRemoveComponentAction:(old:ReturnType<typeof effect>)=>({run:()=>components.splice(components.indexOf(old),1)})};
+let audioReads=0;
+const audio={getMediaType:async()=>({toString:()=> 'audio'}),getComponentChain:async()=>{audioReads++;return chain}};
+const item={getMediaType:async()=>({toString:()=> 'video'}),getComponentChain:async()=>chain};
+let selected=[audio,item];
+const project={getActiveSequence:async()=>({getVideoTrack:async()=>({getMediaType:async()=>({toString:()=> 'video'})}),getSelection:async()=>({getTrackItems:async()=>selected})}),
+ lockedAccess:(f:()=>void)=>{locked=true;try{f();}finally{locked=false;}},
+ executeTransaction:(f:any)=>{assert.ok(locked);const actions:any[]=[];f({addAction:(a:unknown)=>{actions.push(a);return true;}});actions.forEach(a=>a.run());commits++;return true;},
+};
+const bridge=new UxpHostBridge({Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>{created++;return effect(100);}},PointF,Color} as never);
+const adapter=new PremiereAdapter(bridge);
+
+const {container}=installDom(),root=container as unknown as TestElement;
+const repo=new PresetRepository(new MemoryFs(),'linked');
+await startPanel(container,{repo,adapter,interaction:{prompt:async()=>null,confirm:async()=>true,importPreset:async()=>null,exportPreset:async()=>false}} as never);
+const cards=root.querySelectorAll('.sm-card');
+assert.equal(cards.length,105);
+for(const card of cards){
+ const name=card.getAttribute('aria-label');
+ const preset=BUNDLED_PRESETS.find(p=>p.name===name)!;
+ const before=commits;
+ await card.click();
+ assert.equal(commits,before+1,name??'unnamed');
+ assert.equal(components.length,1);
+ const values=await adapter.readState((await bridge.getSelection())[0]);
+ for(const [id,expected] of Object.entries(preset.parameters)){
+  const actual=values.parameters[id];
+  if(typeof expected==='number')assert.ok(Math.abs(Number(actual)-expected)<1e-6,name+' '+id);
+  else assert.deepEqual(actual==='frameCenter'?{x:0.5,y:0.5}:actual,expected==='frameCenter'?{x:0.5,y:0.5}:expected,name+' '+id);
+ }
+}
+assert.equal(created,1);
+selected=[audio];
+await cards[0].click();
+assert.equal(commits,105);
+assert.equal(audioReads,0);
+assert.match(root.querySelector('.sm-operation-status')!.textContent,/Select a video clip/);
+console.log('PASS all 105 card clicks with linked audio, single instance, readback and audio-only protection');
+components.length=0;
+selected=[item,audio];
+const unavailable=new PremiereAdapter(new UxpHostBridge({
+ Project:{getActiveProject:async()=>project},
+ VideoFilterFactory:{createComponent:async()=>{throw Error('missing');}},
+} as never));
+const failed=await unavailable.applyPresetToSelection(BUNDLED_PRESETS[0]);
+assert.equal(failed.failed.length,1);
+assert.match(failed.reasons[failed.failed[0]],/Native keyframes/);
+assert.equal(commits,105);

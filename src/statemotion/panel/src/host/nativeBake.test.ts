@@ -21,7 +21,7 @@ function fixture(){
   const components=[component],chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i]};
   const item:any={getSpeed:async()=>1,isSpeedReversed:async()=>0,isAdjustmentLayer:async()=>false,getProjectItem:async()=>({isSequence:async()=>false}),
     getInPoint:async()=>time(start),getOutPoint:async()=>time(end),getStartTime:async()=>time('0'),getEndTime:async()=>time(start),
-    getComponentChain:async()=>chain,getName:async()=> 'Fixture'};
+    createAddVideoTransitionAction(){},getComponentChain:async()=>chain,getName:async()=> 'Fixture'};
   let selected=[item],transactions=0,lock=false,playhead='0',afterCommit=()=>{};
   const seq={guid:'seq',getTimebase:async()=>frame,getPlayerPosition:async()=>time(playhead),getSelection:async()=>({getTrackItems:async()=>selected})};
   const project={guid:'project',getActiveSequence:async()=>seq,lockedAccess:(callback:()=>void)=>{lock=true;try{callback()}finally{lock=false}},
@@ -130,3 +130,24 @@ function keyPayload(f:ReturnType<typeof animated>,ticks:string){const k=f.p.keys
  await assert.rejects(f.adapter.reviewPair(pairRequest),/retimed/);assert.equal(f.transactions(),0);
 }
 console.log('PASS adjacent-pair fixture: one insert-only transaction, unchanged original keys/modes, stale and canceled reviews refused, readback failure requests Undo');
+
+// An audio item exposes getComponentChain too. It must never reach the video jobs.
+{
+ let touched=0;
+ const audio={getComponentChain:async()=>{touched++;throw Error('audio chain accessed')}};
+ const f=fixture();
+ f.setSelected([audio,f.item]);
+ const review=await f.adapter.review(request);
+ f.setSelected([f.item,audio]);
+ const result=await f.adapter.commit(review);
+ assert.equal(result.count,30);
+ await f.adapter.restore(result.receipt,['Scale']);
+ assert.equal(f.p.keys.size,0);
+ f.setSelected([audio]);
+ await assert.rejects(f.adapter.review(request),/ordinary video/);
+ const pair=animated();
+ pair.setSelected([audio,pair.item]);
+ const pairReview=await pair.adapter.reviewPair(pairRequest);
+ assert.equal((await pair.adapter.commitPair(pairReview)).count,9);
+ assert.equal(touched,0);
+}

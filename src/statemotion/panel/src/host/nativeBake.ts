@@ -1,3 +1,4 @@
+import {videoSelection} from './videoSelection.ts';
 // Native keyframe workflow; uses documented Premiere 26.3 UXP API types.
 // No writes during preview, no existing-key overwrite, no effect removal.
 // The release gate still requires an actual Premiere host round trip.
@@ -37,7 +38,6 @@ interface ReviewRecord {project:Project;sequence:Sequence;request:NativeBakeRequ
 function check(condition:unknown,message:string):asserts condition{if(!condition)throw Error(message)}
 function guid(x:{guid:unknown}){const s=String(x.guid??'');check(s&&s!=='[object Object]'&&s!=='undefined','Project or sequence identity unavailable');return s}
 function clone<T>(value:T):T{return JSON.parse(JSON.stringify(value))}
-function isVideo(item:Selected):item is VideoItem{return typeof (item as VideoItem)?.getComponentChain==='function'}
 function rawValue(n:unknown,property:BakeProperty):BakeValue{
   if(n&&typeof n==='object'&&'value' in n)n=(n as {value:unknown}).value;
   if(property==='Position'){
@@ -67,8 +67,8 @@ export function createNativeBakeAdapter(runtime?:Runtime){
     const p=await host!.Project.getActiveProject(),seq=await p?.getActiveSequence();
     check(p&&seq&&typeof p.lockedAccess==='function'&&typeof p.executeTransaction==='function','Open a supported Premiere timeline');
     guid(p);guid(seq);
-    const items=await (await seq.getSelection()).getTrackItems();
-    check(items.length>0&&items.length<=MAX_CLIPS&&items.every(isVideo),'Select 1–'+MAX_CLIPS+' ordinary video clips (no audio-only selections)');
+    const items=await videoSelection(seq,await (await seq.getSelection()).getTrackItems());
+    check(items.length>0&&items.length<=MAX_CLIPS,'Select 1–'+MAX_CLIPS+' ordinary video clips (no audio-only selections)');
     const frameTicks=await seq.getTimebase(),clips:Clip[]=[];
     for(const item of items as VideoItem[]){
       check(Number(await item.getSpeed())===1&&!Number(await item.isSpeedReversed())&&!await item.isAdjustmentLayer(),'Use forward 100% speed video clips; adjustment and retimed clips are not supported');
@@ -173,8 +173,8 @@ export function createNativeBakeAdapter(runtime?:Runtime){
     const p=await host!.Project.getActiveProject(),seq=await p?.getActiveSequence();
     check(p&&seq&&typeof p.lockedAccess==='function'&&typeof p.executeTransaction==='function'&&typeof seq.getPlayerPosition==='function','Open a supported Premiere timeline with playhead access');
     guid(p);guid(seq);
-    const selected=await (await seq.getSelection()).getTrackItems();
-    check(selected.length===1&&isVideo(selected[0]),'Select exactly one ordinary video clip');
+    const selected=await videoSelection(seq,await (await seq.getSelection()).getTrackItems());
+    check(selected.length===1,'Select exactly one ordinary video clip');
     const item=selected[0];
     check(Number(await item.getSpeed())===1&&!Number(await item.isSpeedReversed())&&!await item.isAdjustmentLayer(),'Use a forward 100% speed video clip; retimed and adjustment clips are not supported');
     const media=host!.ClipProjectItem.cast(await item.getProjectItem());
@@ -330,7 +330,7 @@ export function createNativeBakeAdapter(runtime?:Runtime){
         const chosen={...record,clips:record.clips.map(c=>({...c,jobs:c.jobs.filter(j=>properties.includes(j.plan.property))}))};
         const p=await host!.Project.getActiveProject(),seq=await p?.getActiveSequence();
         check(p&&seq&&guid(p)===guid(record.project)&&guid(seq)===guid(record.sequence),'Project or sequence changed');
-        const items=await (await seq.getSelection()).getTrackItems();
+        const items=await videoSelection(seq,await (await seq.getSelection()).getTrackItems());
         check(items.length===chosen.clips.length&&chosen.clips.every(c=>items.includes(c.item)),'Select the original baked clips');
         for(const c of chosen.clips){
           check((await c.item.getInPoint()).ticks===c.range.inTicks&&(await c.item.getOutPoint()).ticks===c.range.outTicks&&(await c.item.getStartTime()).ticks===c.start&&(await c.item.getEndTime()).ticks===c.end,'Clip range changed');

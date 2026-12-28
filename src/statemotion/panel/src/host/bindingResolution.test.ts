@@ -5,7 +5,7 @@ const bindings=[...BINDINGS].reverse();const values=new Map(bindings.map(b=>[b.l
 const component={getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>bindings.length,getParam:(index:number)=>{
  const b=bindings[index];return {displayName:b.wireName,getStartValue:async()=>({value:{value:values.get(b.logicalId)}}),createKeyframe:(value:unknown)=>value,createSetValueAction:(value:any)=>({run:()=>values.set(b.logicalId,value)})};
 }};
-const item={getComponentChain:async()=>({getComponentCount:()=>1,getComponentAtIndex:()=>component,createAppendComponentAction:()=>{}})};
+const item={createAddVideoTransitionAction(){},getComponentChain:async()=>({getComponentCount:()=>1,getComponentAtIndex:()=>component,createAppendComponentAction:()=>{}})};
 let commits=0;
 const project={getActiveSequence:async()=>({getSelection:async()=>({getTrackItems:async()=>[item]})}),lockedAccess:(f:()=>void)=>f(),executeTransaction:(f:any)=>{commits++;f({addAction:(a:any)=>{a.run();return true;}});return true;}};
 class Color {constructor(public red:number,public green:number,public blue:number,public alpha:number){}}

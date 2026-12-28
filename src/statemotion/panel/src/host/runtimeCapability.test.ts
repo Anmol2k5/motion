@@ -3,7 +3,7 @@ import {probeRuntimeCapabilities,runtimeRows} from './runtimeCapability.ts';
 let mutation=0;
 const touch=()=>{mutation++;throw Error('Diagnostic must not mutate or export')};
 const param={getStartValue:touch,createKeyframe:touch,createSetValueAction:touch,getKeyframeListAsTickTimes:touch,getValueAtTime:touch,areKeyframesSupported:touch,isTimeVarying:touch,createAddKeyframeAction:touch,createSetTimeVaryingAction:touch,createSetInterpolationAtKeyframeAction:touch};
-const selected={privateClipPath:'/Users/private.mov',getComponentChain:async()=>({getComponentCount:()=>1,getComponentAtIndex:()=>({getParamCount:()=>1,getParam:()=>param}),createAppendComponentAction:touch})};
+const selected={privateClipPath:'/Users/private.mov',createAddVideoTransitionAction(){},getComponentChain:async()=>({getComponentCount:()=>1,getComponentAtIndex:()=>({getParamCount:()=>1,getParam:()=>param}),createAppendComponentAction:touch})};
 const state=await probeRuntimeCapabilities(name=>name==='uxp'?{host:{version:'26.0.2'},versions:{uxp:'9.0.1'}}:{
  Project:{getActiveProject:async()=>({lockedAccess:touch,executeTransaction:touch,getActiveSequence:async()=>({getSelection:async()=>({getTrackItems:async()=>[selected]}),getPlayerPosition:touch,setPlayerPosition:touch,getEndTime:touch,getTimebase:touch,getFrameSize:touch})})},
  VideoFilterFactory:{createComponent:touch},Exporter:{exportSequenceFrame:touch},TickTime:{createWithTicks:touch,createWithSeconds:touch},

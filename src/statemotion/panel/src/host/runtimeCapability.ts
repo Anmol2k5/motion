@@ -1,3 +1,4 @@
+import {videoSelection} from './videoSelection.ts';
 // Runtime presence is not proof an operation works. Diagnostics inspect API
 // surfaces only, without creating actions, exporting frames, or reading media.
 export type RuntimeState='present'|'missing'|'unknown';
@@ -66,7 +67,7 @@ export async function probeRuntimeCapabilities(loader?:(name:string)=>unknown):P
   if(unknown.sequenceSelection!=='present')return unknown;
   const items=await selection.getTrackItems();
   if(!Array.isArray(items)||!items.length)return unknown;
-  const item=items.find((i:HostRuntime)=>typeof i?.getComponentChain==='function');
+  const [item]=await videoSelection<HostRuntime>(sequence,items);
   if(!item){unknown.selectedItemChain='missing';return unknown;}
   const chain=await item.getComponentChain();
   unknown.selectedItemChain=presence(chain?.getComponentCount,chain?.getComponentAtIndex,chain?.createAppendComponentAction);

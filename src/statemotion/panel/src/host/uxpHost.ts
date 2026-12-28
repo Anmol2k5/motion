@@ -1,3 +1,4 @@
+import {videoSelection} from './videoSelection.ts';
 // Premiere Pro 26.3 UXP adapter. Runtime calls follow @adobe/premierepro.
 
 import type { premierepro } from '@adobe/premierepro';
@@ -55,7 +56,7 @@ export class UxpHostBridge implements HostBridge {
     const project = await this.ppro.Project.getActiveProject();
     const sequence = await project?.getActiveSequence();
     const selection = await sequence?.getSelection();
-    const selected = await selection?.getTrackItems() ?? [];
+    const selected = sequence && selection ? await videoSelection(sequence, await selection.getTrackItems()) : [];
     const clips: ClipRef[] = [];
     for (const item of selected) {
       try {
