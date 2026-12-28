@@ -2,6 +2,7 @@
 // Adobe SDK-only format negotiation and world label discovery. The renderer
 // itself knows nothing about host suites. Premiere can choose differing
 // input/output worlds; neither bit depth nor alpha/order follows row padding.
+#include "PrSDKPixelFormat.h"
 #include "AE_Effect.h"
 #include "AE_EffectCBSuites.h"
 #include "PrSDKAESupport.h"
