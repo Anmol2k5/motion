@@ -214,10 +214,13 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
     if(setupPins::hostValidation && !ask(L"INTERNAL HOST VALIDATION ONLY. This candidate is not certified for sale. Continue to the local verification and install choices?")) return 1;
     if(!runWorker(package,L"ValidatePackage",false)) { show(L"Package or publisher verification failed. Check the supplied release guide. No installation was started.",MB_OK|MB_ICONERROR); return 1; }
     const int choice=MessageBoxW(nullptr,L"Install or upgrade StateMotion?\n\nYes: install the effect and panel. Approve Windows and Adobe prompts when shown.\nNo: choose maintenance options.\nCancel: exit without changes.\n\nClose Adobe applications before proceeding.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
+    if(!choice) throw std::runtime_error("Cannot display Setup choices.");
     if(choice==IDCANCEL) return 0;
     if(choice==IDYES) {
         if(!runWorker(package,L"CheckPanel",false)) {
-            show(L"Panel preflight failed. Close Adobe editing apps, check your Premiere version and update Creative Cloud Desktop. No components were installed.",MB_OK|MB_ICONERROR);
+            show(setupPins::qa2602
+                ? L"Close Adobe editing apps and verify Premiere Pro 26.0.2 or later and Creative Cloud Desktop. No components were installed."
+                : L"Close Adobe editing apps and verify Premiere Pro 26.3 or later and Creative Cloud Desktop. No components were installed.",MB_OK|MB_ICONERROR);
             return 1;
         }
         if(!runWorker(package,L"InstallBundle",false,true)) {
@@ -231,10 +234,13 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
         while(!runWorker(package,L"InstallPanel",false)) {
             if(MessageBoxW(nullptr,L"The effect was installed, but Adobe did not confirm panel installation. Close Premiere and check Creative Cloud Desktop, then retry. Cancel leaves the effect installed.",Title,MB_RETRYCANCEL|MB_ICONWARNING)!=IDRETRY) return 1;
         }
-        show(L"Setup commands completed. Open Premiere Pro and choose Window > UXP Plugins > StateMotion. If missing, check Manage Plugins in Creative Cloud Desktop.");
+        show(setupPins::qa2602
+            ? L"Open Window > UXP Plugins > StateMotion Internal 26.0.2 QA in Premiere Pro. Test on a disposable project."
+            : L"Setup commands completed. Open Premiere Pro and choose Window > UXP Plugins > StateMotion. If missing, check Manage Plugins in Creative Cloud Desktop.");
         return 0;
     }
     const int repair=MessageBoxW(nullptr,L"Repair an exact managed release with missing binaries?\n\nYes: verify/restore exact package.\nNo: choose uninstall.\nCancel: leave everything unchanged.",Title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
+    if(!repair) throw std::runtime_error("Cannot display maintenance choices.");
     if(repair==IDCANCEL)return 0;
     if(repair==IDYES) {
         if(!runWorker(package,L"Repair",false,true) || (setupPins::commercialProfile && !runWorker(package,L"RepairActivation",false,true))) { show(L"Repair preflight failed. No repair writes were attempted.",MB_OK|MB_ICONWARNING);return 1; }

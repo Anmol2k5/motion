@@ -287,7 +287,8 @@ class CLIIntegrationTest(unittest.TestCase):
         result=self.run_cli(*self.base_args,'--channel','host-validation','--qa-2602')
         self.assertEqual(result.returncode,0,result.stderr)
         digest=json.loads(result.stdout)['manifestSha256']
-        package,_=build_setup.package_snapshot(self.out,digest,True)
+        package,files=build_setup.package_snapshot(self.out,digest,True)
+        self.assertIn(b'qa2602 = true',build_setup.pin_header(package,files))
         self.assertEqual(package['panelId'],release.QA_ID)
         self.assertEqual(package['minimumPremiere'],'26.0.2')
         with self.assertRaises(ValueError):

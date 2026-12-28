@@ -62,6 +62,7 @@ def pin_header(manifest, snapshot):
         raise ValueError('Unsigned commercial installer is prohibited')
     lines += ['};',f'inline constexpr wchar_t manifestSha256[] = L"{release.sha(snapshot["release.json"])}";',
               f'inline constexpr wchar_t publisherThumbprint[] = L"{publisher}";',
+              f'inline constexpr bool qa2602 = {str(manifest.get("panelProfile") == "internal-2602").lower()};',
               f'inline constexpr bool hostValidation = {str(host).lower()};',
               f'inline constexpr bool commercialProfile = {str(manifest["licenseProfile"] == "commercial").lower()};','}']
     return ('\n'.join(lines)+'\n').encode('ascii')

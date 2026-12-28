@@ -312,3 +312,22 @@ test('development initialization, executable server startup and security preflig
     rmSync(parent,{recursive:true,force:true});
   }
 });
+
+test('active seats remain visible and manageable after more than 100 device transfers', async () => {
+  const f = fixture();
+  try {
+    const {licenseId,licenseKey} = f.store.adminIssue({deviceLimit:2});
+    f.store.activate({licenseKey,deviceId:A});
+    for (let i=0;i<101;i++) {
+      f.advance(1);
+      const {activationToken} = f.store.activate({licenseKey,deviceId:B});
+      f.store.deactivate({activationToken,deviceId:B});
+    }
+    const {activations} = f.store.adminInspect({licenseId});
+    assert.equal(activations.length,100);
+    assert.equal(activations[0].device_id,A);
+    assert.equal(activations[0].active,1);
+    f.store.adminDeactivate({licenseId,activationId:activations[0].id});
+    assert.ok(f.store.adminInspect({licenseId}).activations.every(a=>!a.active));
+  } finally { await f.close(); }
+});

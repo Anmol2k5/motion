@@ -261,7 +261,7 @@ export function createStore({ db, signing, keySeed, clock = unix, config = {} })
       validated(licenseId, UUID_RE);
       const l = licenseById(licenseId);
       if (!l) fail('NOT_FOUND', 'License not found.', 404);
-      return { ...publicLicense(l), activations: all('SELECT id,device_id,active,created_at,last_seen,deactivated_at FROM activations WHERE license_id=? ORDER BY created_at DESC LIMIT 100', l.id) };
+      return { ...publicLicense(l), activations: all('SELECT id,device_id,active,created_at,last_seen,deactivated_at FROM activations WHERE license_id=? ORDER BY active DESC,created_at DESC,id DESC LIMIT 100', l.id) };
     },
     adminOrder({ orderId }) {
       validated(orderId, ORDER_RE);
