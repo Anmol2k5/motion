@@ -2,7 +2,7 @@
 // This never invokes Premiere or the user's computer, and cannot certify
 // UXP, actual Adobe playback, or release installation.
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync,mkdtempSync,rmSync,readdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,readdirSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -69,10 +69,20 @@ try{
  socket.addEventListener('message',e=>{const msg=JSON.parse(e.data);if(pending.has(msg.id)){const saved=pending.get(msg.id);pending.delete(msg.id);msg.error?saved.reject(Error(msg.error.message)):saved.resolve(msg.result);}});
  const cmd=(method,params={},sessionId)=>new Promise((resolve,reject)=>{const id=++count;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));});
  async function page(url,script,screenshot){
-  const {targetId}=await cmd('Target.createTarget',{url});
+  const {targetId}=await cmd('Target.createTarget',{url:'about:blank'});
   const {sessionId}=await cmd('Target.attachToTarget',{targetId,flatten:true});
   await cmd('Emulation.setDeviceMetricsOverride',{width:320,height:760,deviceScaleFactor:1,mobile:false},sessionId);
   await cmd('Page.enable',{},sessionId);
+  // Wait for the fixture's committed document instead of evaluating against
+  // a transient about:blank execution context; only readiness is retried.
+  await cmd('Page.navigate',{url},sessionId);
+  let ready=false;
+  for(let attempt=0;attempt<150&&!ready;attempt++){
+   try{ready=(await cmd('Runtime.evaluate',{expression:'location.href==='+JSON.stringify(new URL(url).href)+'&&document.readyState==="complete"&&!!window.stats',returnByValue:true},sessionId)).result.value===true;}
+   catch(error){if(!/context|navigation/i.test(error.message))throw error;}
+   if(!ready)await new Promise(resolve=>setTimeout(resolve,40));
+  }
+  if(!ready)throw Error('Internal fixture page never reached ready state');
   try{
    const expression=`(async()=>{const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));const until=async fn=>{for(let i=0;i<150;i++){const value=fn();if(value)return value;await wait(30);}throw Error('DOM expectation timed out')};const check=(ok,msg)=>{if(!ok)throw Error(msg)};${script}})()`;
    const result=await cmd('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);
@@ -106,5 +116,11 @@ try{
   check(stats.addon===0&&stats.credential===0&&stats.network===0&&stats.writes===0,'Unexpected call during fallback');return 'PASS';`,'internal-browser-fallback.png');
  console.log('PASS actual Chromium, exact staged internal bundle, 105/57 library, native/credential/network isolation, diagnostic copy and genuine missing-module fallback (fake Adobe host)');
 }finally{
- server.close();socket?.close();browser.kill('SIGTERM');await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGKILL');resolve();},2000).unref();}});rmSync(temp,{recursive:true,force:true});
+ server.close();
+ if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:9999999,method:'Browser.close'}));
+ await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGTERM');resolve();},5000).unref();}});socket?.close();
+ try{
+  if(path.dirname(realpathSync(temp))!==realpathSync(tmpdir())||!path.basename(temp).startsWith('sm-internal-browser-'))throw Error('Refusing to remove unexpected internal browser fixture profile');
+  rmSync(temp,{recursive:true,force:true,maxRetries:12,retryDelay:250});
+ }catch(error){const message=String(error.message??error);console.error('Internal browser fixture cleanup failed: '+message);writeFileSync(path.join(stage,'internal-browser-cleanup-failure.txt'),message);process.exitCode=1;}
 }
