@@ -1,5 +1,5 @@
 // Browser DOM smoke with an explicitly fake Adobe host; never host certification.
-import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -229,4 +229,4 @@ try{
   console.log('LAYOUT MATRIX '+(matrix.length-failures.length)+'/'+matrix.length+' passed; '+failures.length+' clipped/overflow/missing views');
   if(failures.length)throw Error('Responsive layout matrix failed; inspect layout-matrix.json');
  }
-}finally{server.close();writeFileSync(path.join(output,'browser.log'),stderr);socket?.close();browser.kill('SIGTERM');await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGKILL');resolve();},2000).unref();}});rmSync(temp,{recursive:true,force:true});}
+}finally{server.close();writeFileSync(path.join(output,'browser.log'),stderr);if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:9999999,method:'Browser.close'}));await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGTERM');resolve();},5000).unref();}});socket?.close();try{if(path.dirname(realpathSync(temp))!==realpathSync(tmpdir())||!path.basename(temp).startsWith('statemotion-browser-'))throw Error('Refusing to remove unexpected browser fixture profile');rmSync(temp,{recursive:true,force:true,maxRetries:12,retryDelay:250});}catch(error){const message=String(error.message??error);console.error('Browser fixture cleanup failed: '+message);writeFileSync(path.join(output,'cleanup-failure.txt'),message);process.exitCode=1;}}

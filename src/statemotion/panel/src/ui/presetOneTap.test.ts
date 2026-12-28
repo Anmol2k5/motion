@@ -28,7 +28,11 @@ function newClip(){
  const chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i],createAppendComponentAction:(effect:ReturnType<typeof newEffect>)=>{assert.ok(locked);return {run:()=>components.push(effect)};},createRemoveComponentAction:(effect:ReturnType<typeof newEffect>)=>{assert.ok(locked);return {run:()=>components.splice(components.indexOf(effect),1)};}};
  return {components,createAddVideoTransitionAction(){throw Error('Not used');},createRemoveVideoTransitionAction(){throw Error('Not used');},async getComponentChain(){return chain;}};
 }
-const sequence={async getSelection(){return {async getTrackItems(){return selected;}};}};
+let afterSelectionRead:(()=>void|Promise<void>)|undefined;
+const sequence={async getSelection(){return {async getTrackItems(){
+ const observed=selected.slice(),hook=afterSelectionRead;afterSelectionRead=undefined;
+ await hook?.();return observed;
+}};}};
 const project={guid:'one-click-fixture',async getActiveSequence(){return sequence;},lockedAccess(callback:()=>void){assert.ok(!locked);locked=true;try{callback();}finally{locked=false;}},executeTransaction(callback:(compound:any)=>void){assert.ok(locked);const actions:any[]=[];callback({addAction(action:any){actions.push(action);return true;}});for(const action of actions)action.run();transactions++;return true;}};
 const runtime={Project:{async getActiveProject(){return project;}},VideoFilterFactory:{async createComponent(match:string){assert.equal(match,MATCH);creates++;return newEffect();}},PointF,Color};
 const adapter=new PremiereAdapter(new UxpHostBridge(runtime as never));
@@ -102,3 +106,33 @@ assert.equal(transactions,linkedBefore+1);
 assert.equal(creates,linkedCreates+1);
 assert.match(root.textContent,/Select a video clip/);
 console.log('PASS linked A/V and audio-only one-click select the video only');
+
+// Changing selection after the UI's exact snapshot may never redirect a preset.
+// The native adapter must fence the originally observed clip ids independently.
+const staleOriginal=newClip(),newSelection=newClip();
+selected=[staleOriginal];afterSelectionRead=()=>{selected=[newSelection];};
+const staleBefore=transactions,staleCreates=creates;
+await card('Soft Exit').click();
+assert.match(root.textContent,/0 applied, 1 failed, 0 skipped/,'Finishing with a changed selection must report failure');
+assert.equal(transactions,staleBefore);
+assert.equal(creates,staleCreates);
+assert.equal(staleOriginal.components.length,0);
+assert.equal(newSelection.components.length,0,'Never redirect stale intent to a newly selected clip');
+
+// A second card click and a keyboard repeat while selection is still pending
+// must not queue competing operations in the native host.
+const duplicateClip=newClip();selected=[duplicateClip];
+let release!:()=>void,started!:()=>void;
+const wait=new Promise<void>(resolve=>release=resolve),begun=new Promise<void>(resolve=>started=resolve);
+afterSelectionRead=async()=>{started();await wait;};
+const duplicateBefore=transactions,duplicateCreates=creates;
+const firstClick=card('Soft Exit').click();await begun;
+await card('Quiet Fade').click();
+await card('Soft Exit').dispatch('keydown',{key:'Enter'});
+release();await firstClick;
+assert.equal(transactions,duplicateBefore+1);
+assert.equal(creates,duplicateCreates+1);
+assert.equal(duplicateClip.components.length,1);
+assert.equal(native(duplicateClip.components[0],'transform.opacity.a'),100);
+assert.equal(native(duplicateClip.components[0],'transform.opacity.b'),0);
+console.log('PASS production exact clip snapshot rejects stale selection, duplicate clicks/keys do not queue host writes');

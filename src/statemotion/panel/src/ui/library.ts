@@ -4,18 +4,51 @@ import {OperationStatus} from './operationStatus.ts';
 import {CATEGORIES} from '../starter/bundledPresets.ts';
 import {buildLibraryViewModel,type LibraryViewState} from '../domain/libraryModel.ts';
 import {FilterKind,SortKind} from '../domain/search.ts';
+import {canonicalDefault} from '../domain/parameterValues.ts';
+import {ProgressMode} from '../../../../../shared/generated/parameterIds.ts';
 import {supportsKeyframePreset} from '../domain/keyframeCompatibility.ts';
 import {renderPreviewSvg} from '../preview/previewCard.ts';
 import type {PresetRepository,LibraryModel} from '../domain/presetStorage.ts';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
 import type {ApplyReport} from '../host/premiereAdapter.ts';
+
 export interface LibraryCallbacks {
- onCapture?:()=>Promise<void>;
+ onCapture?:()=>Promise<boolean|void>;
  onChooseKeyframe?:(preset:StateMotionPreset)=>void|Promise<void>;
- onApply:(preset:StateMotionPreset)=>void|Promise<void|ApplyReport>;
+ onApply:(preset:StateMotionPreset,selectionClipIds?:string[])=>void|Promise<void|ApplyReport>;
  onToggleFavorite:(id:string)=>void|Promise<void>;
  getSelectionCount:()=>number|Promise<number>;
+ // New host integrations capture exact video ids before submitting a preset.
+ // Legacy callers can continue to supply an uncoupled count only.
+ getSelectionSnapshot?:()=>string[]|Promise<string[]>;
+ // Full production shell may expose this selection information in its header.
+ showSelectionStrip?:boolean;
 }
+
+function opacity(preset:StateMotionPreset,state:'a'|'b'):number|undefined{
+ const id='transform.opacity.'+state,value=preset.parameters[id]??canonicalDefault(id);
+ return typeof value==='number'&&Number.isFinite(value)?value:undefined;
+}
+function motionLabel(preset:StateMotionPreset):string|undefined{
+ const mode=preset.parameters['transition.mode']??canonicalDefault('transition.mode');
+ // A hold/manual/ping-pong mode doesn't guarantee disappearance at its end.
+ if(mode!==ProgressMode.AToB&&mode!==ProgressMode.BToA)return;
+ const reversed=mode===ProgressMode.BToA;
+ const a=opacity(preset,reversed?'b':'a'),b=opacity(preset,reversed?'a':'b');
+ if(a===undefined||b===undefined)return;
+ if(a>0&&b===0)return 'Fade out';
+ if(a===0&&b>0)return 'Fade in';
+}
+// Search intent aliases are derived from real A/B opacity and used for filtering
+// only; persisted preset tags, values, names and object identity stay unchanged.
+function discoveryPreset(preset:StateMotionPreset,query:string):StateMotionPreset{
+ const q=query.trim().toLowerCase(),label=motionLabel(preset);
+ if(!label||q.length<3)return preset;
+ const aliases=label==='Fade out'?['disappear','vanish','fade out']:['appear','reveal','fade in'];
+ if(!aliases.some(alias=>alias.startsWith(q)))return preset;
+ return {...preset,tags:[...preset.tags,q]};
+}
+
 export class LibraryView {
  private view:LibraryViewState={query:'',filter:FilterKind.All,sort:SortKind.AZ};
  private preview=new MotionPreview();
@@ -30,24 +63,55 @@ export class LibraryView {
  setContainer(_container:HTMLElement){}
  selectKeyframeMode(){
   if(!this.cb.onChooseKeyframe)return;
-  this.keyframeMode=true;this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};
+  this.keyframeMode=true;this.view={...this.view,query:'',filter:FilterKind.All,category:undefined,collectionId:undefined};
+ }
+ selectEffectMode(){
+  this.keyframeMode=false;this.view={...this.view,query:'',filter:FilterKind.All,category:undefined,collectionId:undefined};
  }
  dispose(){++this.generation;this.preview.stop();}
+ private async currentSelection():Promise<{count:number;ids?:string[]}>{
+  if(this.cb.getSelectionSnapshot){
+   const raw=await this.cb.getSelectionSnapshot();
+   if(!Array.isArray(raw)||raw.some(id=>typeof id!=='string'||!id.trim()))throw Error('Invalid selected video clips');
+   const ids=[...new Set(raw)];
+   return {count:ids.length,ids};
+  }
+  const count=await this.cb.getSelectionCount();
+  if(!Number.isInteger(count)||count<0)throw Error('Invalid selected video clip count');
+  return {count};
+ }
  async render(container:HTMLElement):Promise<void>{
   this.preview.stop();
   const generation=++this.generation;clear(container);
   const status=new OperationStatus(container),grid=el('div',{class:'sm-results'}),chips=el('div',{class:'sm-filters'}),heading=el('strong',{class:'sm-current'});
-  const search=el('input',{class:'sm-search',type:'search',value:this.view.query,'aria-label':'Search presets',placeholder:'Search presets'});
+  const total=el('small',{class:'sm-presets-count','aria-live':'polite'});
+  const selectionStatus=el('small',{class:'sm-selection-status',role:'status','aria-live':'polite','data-state':'idle',text:'Select video clips in Premiere, then click a preset.'});
+  const refreshSelection=el('button',{class:'sm-btn secondary sm-quick-action',type:'button','aria-label':'Check selected video clips',text:'Check selection'});
+  const selectionStrip=el('div',{class:'sm-selection-strip'},[selectionStatus,refreshSelection]);
+  if(this.cb.showSelectionStrip===false)selectionStrip.style.display='none';
+  const showSelection=(count?:number,failed=false)=>{
+   selectionStatus.setAttribute('data-state',failed?'unknown':count===undefined?'idle':count?'ready':'empty');
+   selectionStatus.textContent=failed?'Could not read video selection. Select clips and try again.':
+    count===undefined?'Select video clips in Premiere, then click a preset.':
+    count?('Last check: '+count+' video '+(count===1?'clip':'clips')+'. Rechecked on apply.'):
+    'No selected video clips at last check. Select a video clip before applying.';
+  };
+  const search=el('input',{class:'sm-search',type:'search',value:this.view.query,'aria-label':'Search presets',placeholder:'Search presets (e.g. disappear)'});
   const sort=el('select',{'aria-label':'Sort presets',class:'sm-select'});
-  for(const [label,value] of [['A–Z',SortKind.AZ],['Newest',SortKind.Newest],['Recently used',SortKind.RecentlyUsed]])sort.append(el('option',{text:label,value}));sort.value=this.view.sort;
+  for(const [label,value] of [['A-Z',SortKind.AZ],['Newest',SortKind.Newest],['Recently used',SortKind.RecentlyUsed]])sort.append(el('option',{text:label,value}));sort.value=this.view.sort;
   let refreshId=0;
   let loaded:StateMotionPreset[]|undefined;
   const size=el('input',{type:'range',min:'78',max:'222',step:'8',value:String(this.tileSize),'aria-label':'Thumbnail size'});
-  const columns=()=> 'repeat(auto-fill,minmax('+this.tileSize+'px,1fr))';
+  const columns=()=> 'repeat(auto-fill,minmax(min(100%,'+this.tileSize+'px),1fr))';
   size.addEventListener('input',()=>{
    this.tileSize=Number(size.value);
    for(const items of grid.querySelectorAll<HTMLElement>('.sm-grid'))items.style.gridTemplateColumns=columns();
   });
+  const resetQuery=(query='')=>{
+   this.view={...this.view,query,filter:FilterKind.All,category:undefined,collectionId:undefined};
+   search.value=query;
+   return refresh();
+  };
   const refresh=async()=>{
    const request=++refreshId;
    try{
@@ -55,12 +119,20 @@ export class LibraryView {
     loaded=source;
     const modeAtRender=this.keyframeMode;
     const all=modeAtRender?source.filter(supportsKeyframePreset):source;
-    const lib=this.getLibrary(),model=buildLibraryViewModel(all,lib,this.view,CATEGORIES);
+    const lib=this.getLibrary();
+    if((this.view.filter===FilterKind.Collection&&!lib.collections[this.view.collectionId??''])||
+       (this.view.filter===FilterKind.Category&&!all.some(p=>p.category===this.view.category))){
+     this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};
+    }
+    const originals=new Map(all.map(p=>[p.presetId,p]));
+    const model=buildLibraryViewModel(all.map(p=>discoveryPreset(p,this.view.query)),lib,this.view,CATEGORIES);
+    const results=model.presets.map(p=>originals.get(p.presetId)!);
+    total.textContent=results.length===all.length?all.length+' presets':results.length+' of '+all.length+' presets';
     this.preview.stop();
     clear(grid);clear(chips);
     const chip=(text:string,filter:FilterKind,count:number,category?:string,collectionId?:string)=>{
      const active=this.view.filter===filter&&this.view.category===category&&this.view.collectionId===collectionId;
-     if(active)heading.textContent=text+' · '+model.presets.length;
+     if(active)heading.textContent=text+' · '+results.length;
      const button=el('button',{class:'sm-chip','aria-pressed':String(active),'aria-label':text},[
       el('span',{text}),el('small',{text:String(count)}),
      ]);
@@ -79,12 +151,14 @@ export class LibraryView {
     if(lib.collectionIds.length)chips.append(el('div',{class:'sm-header',text:'Collections'}));
     for(const id of lib.collectionIds){
      const collection=lib.collections[id];
-     chip(collection.name,FilterKind.Collection,collection.presetIds.length,undefined,id);
+     if(!collection)continue;
+     chip(collection.name,FilterKind.Collection,collection.presetIds.filter(presetId=>originals.has(presetId)).length,undefined,id);
     }
     const groups=new Map<string,StateMotionPreset[]>();
-    for(const preset of model.presets){
-     // Keep chronological sorts global across categories.
-     const key=this.view.sort===SortKind.AZ&&!this.listMode?preset.category:'';
+    for(const preset of results){
+     // Search always reveals results, even if a matching section was collapsed.
+     // Chronological sorts also stay global across categories.
+     const key=this.view.sort===SortKind.AZ&&!this.listMode&&!this.view.query.trim()?preset.category:'';
      if(!groups.has(key))groups.set(key,[]);
      groups.get(key)!.push(preset);
     }
@@ -108,31 +182,63 @@ export class LibraryView {
      }
      grid.append(items);
      for(const preset of presets){
-     const svg=svgFromString(renderPreviewSvg(preset));
-     const card=el('div',{class:'sm-card',tabindex:'0',role:'button','aria-label':preset.name,'data-selected':String(this.selectedId===preset.presetId),title:preset.name},[svg,el('div',{class:'sm-card-name',text:preset.name}),el('div',{class:'sm-card-cat',text:preset.category})]);
-     const apply=()=>status.run(async()=>{
+      const svg=svgFromString(renderPreviewSvg(preset));
+      const tile=el('div',{class:'sm-card-preview'},[svg]);
+      const label=motionLabel(preset);
+      const metadata=el('div',{class:'sm-card-meta'},[
+       el('div',{class:'sm-card-name',text:preset.name}),
+       el('div',{class:'sm-card-cat',text:preset.category+(label?' · '+label:'')}),
+       el('small',{class:'sm-apply-label',text:modeAtRender?'Review keyframes':'Apply preset','aria-hidden':'true'}),
+      ]);
+      const card=el('div',{class:'sm-card',tabindex:'0',role:'button','aria-label':preset.name,'data-selected':String(this.selectedId===preset.presetId),title:preset.name+' — '+preset.description},[tile,metadata]);
       const current=()=>generation===this.generation&&request===refreshId&&modeAtRender===this.keyframeMode;
-      if(!current())return;
-      this.selectedId=preset.presetId;
-      for(const item of grid.querySelectorAll('.sm-card'))item.setAttribute('data-selected',String(item===card));
-      if(modeAtRender&&this.cb.onChooseKeyframe){await this.cb.onChooseKeyframe(preset);status.element.textContent='Preset selected for keyframe review.';return;}
-      const count=await this.cb.getSelectionCount();
-      if(!current()){status.element.textContent='Preset selection changed; apply again from the current library.';return;}
-      if(count<=0){status.element.textContent='Select a video clip before applying a preset.';return;}
-      const report=await this.cb.onApply(preset);
-      if(report)status.element.textContent=`${report.applied.length} applied, ${report.failed.length} failed, ${report.skipped.length} skipped. ${report.warning??''}`;
-     });
-     card.addEventListener('click',apply);card.addEventListener('keydown',event=>{if(event.target===card&&(event.key==='Enter'||event.key===' ')){event.preventDefault();return apply();}});
-     const preview=this.preview.controls(svg,preset);
-     const favorite=el('button',{class:'sm-fav',text:model.favoriteIds.has(preset.presetId)?'★':'☆','aria-label':'Favorite '+preset.name});
-     favorite.addEventListener('click',event=>{event.stopPropagation();return status.run(async()=>{await this.cb.onToggleFavorite(preset.presetId);await refresh();});});favorite.setAttribute('aria-pressed',String(model.favoriteIds.has(preset.presetId)));card.append(preview.controls,el('div',{class:'sm-card-actions'},[preview.button,favorite]));items.append(card);
+      const apply=()=>{
+       if(!current())return;
+       return status.run(async()=>{
+        if(!current())return;
+        this.preview.stop();
+        this.selectedId=preset.presetId;
+        for(const item of grid.querySelectorAll('.sm-card'))item.setAttribute('data-selected',String(item===card));
+        if(modeAtRender&&this.cb.onChooseKeyframe){await this.cb.onChooseKeyframe(preset);status.element.textContent='Preset selected for keyframe review.';return;}
+        let snapshot:{count:number;ids?:string[]};
+        try{snapshot=await this.currentSelection();}catch{if(current()){showSelection(undefined,true);status.element.textContent='Could not read video selection. Select clips and try again.';}return;}
+        if(!current()){status.element.textContent='Preset selection changed; apply again from the current library.';return;}
+        showSelection(snapshot.count);
+        if(snapshot.count<=0){status.element.textContent='Select a video clip before applying a preset.';return;}
+        // The same freshly read ids are sent to the native adapter so a different
+        // timeline selection cannot redirect this action after the async lookup.
+        const report=await this.cb.onApply(preset,snapshot.ids);
+        if(report)status.element.textContent=`${report.applied.length} applied, ${report.failed.length} failed, ${report.skipped.length} skipped. ${report.warning??''}`;
+        else status.element.textContent='Preset request completed. No host result returned.';
+       });
+      };
+      card.addEventListener('click',apply);card.addEventListener('keydown',event=>{if(event.target===card&&(event.key==='Enter'||event.key===' ')){event.preventDefault();return apply();}});
+      const preview=this.preview.controls(svg,preset);
+      const favorite=el('button',{class:'sm-fav',text:model.favoriteIds.has(preset.presetId)?'★':'☆','aria-label':'Favorite '+preset.name});
+      favorite.addEventListener('click',event=>{event.stopPropagation();if(!current())return;return status.run(async()=>{await this.cb.onToggleFavorite(preset.presetId);await refresh();});});favorite.setAttribute('aria-pressed',String(model.favoriteIds.has(preset.presetId)));
+      card.append(preview.controls,el('div',{class:'sm-card-actions'},[preview.button,favorite]));items.append(card);
      }
     }
-    if(!model.presets.length)grid.append(el('p',{text:'No presets match this filter.'}));
-   }catch{if(request===refreshId)status.element.textContent='Presets could not be loaded. Try opening Library again.';}
+    if(!results.length){
+     const empty=el('div',{class:'sm-empty-library'},[el('p',{text:'No presets match this filter.'})]);
+     const clearSearch=el('button',{class:'sm-btn secondary',text:'Show all presets',type:'button'});
+     clearSearch.addEventListener('click',()=>resetQuery());empty.append(clearSearch);grid.append(empty);
+    }
+   }catch{if(request===refreshId&&generation===this.generation)status.element.textContent='Presets could not be loaded. Try opening Library again.';}
   };
   search.addEventListener('input',()=>{this.view.query=search.value;return refresh();});
   sort.addEventListener('change',()=>{this.view.sort=sort.value as SortKind;return refresh();});
+  refreshSelection.addEventListener('click',()=>status.run(async()=>{
+   const request=refreshId;
+   if(this.keyframeMode||generation!==this.generation)return;
+   try{
+    const snapshot=await this.currentSelection();
+    if(generation!==this.generation||request!==refreshId||this.keyframeMode)return;
+    showSelection(snapshot.count);status.element.textContent=snapshot.count?'Selection checked. Choose a preset to apply.':'Select a video clip before applying a preset.';
+   }catch{
+    if(generation===this.generation&&request===refreshId&&!this.keyframeMode){showSelection(undefined,true);status.element.textContent='Could not read video selection. Select clips and try again.';}
+   }
+  }));
   const toggle=el('button',{class:'sm-btn secondary',text:this.listMode?'Grid':'List','aria-label':'Toggle grid/list'});toggle.addEventListener('click',()=>{this.listMode=!this.listMode;toggle.textContent=this.listMode?'Grid':'List';return refresh();});
   const sidebar=el('div',{class:'sm-sidebar'},[search,chips]);
   const filters=el('button',{class:'sm-btn secondary',text:'Library','aria-expanded':String(this.filtersVisible),'aria-label':'Toggle library filters'});
@@ -150,22 +256,34 @@ export class LibraryView {
    const keys=el('button',{text:'Native keyframes',class:'sm-mode-btn','aria-pressed':String(this.keyframeMode),'data-mode':'keys'});
    const update=()=>{
     effect.setAttribute('aria-pressed',String(!this.keyframeMode));keys.setAttribute('aria-pressed',String(this.keyframeMode));
-    explanation.textContent=this.keyframeMode?'Compatible transform and opacity presets · Review on the Timeline tab before writing Premiere keyframes.':'Keyframe-free animation · Requires the native StateMotion effect.';
+    selectionStrip.style.display=this.keyframeMode||this.cb.showSelectionStrip===false?'none':'';
+    explanation.textContent=this.keyframeMode?'Compatible transform and opacity presets · Review on the Timeline tab before writing Premiere keyframes.':'Keyframe-free animation · Click a card to apply to selected video clips. Requires StateMotion effect.';
    };
-   const setMode=(keyframe:boolean)=>{this.keyframeMode=keyframe;this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};update();return refresh();};
+   const setMode=(keyframe:boolean)=>{this.keyframeMode=keyframe;this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};showSelection();update();return refresh();};
    effect.addEventListener('click',()=>setMode(false));keys.addEventListener('click',()=>setMode(true));
    modeBar.append(effect,keys,explanation);update();
   }
-  const toolbar=el('div',{class:'sm-toolbar'},[heading,sort,toggle,filters]);
+  const discover=el('button',{class:'sm-btn secondary sm-quick-action',type:'button','aria-label':'Find disappearance presets',text:'Disappear'});
+  discover.addEventListener('click',()=>resetQuery('disappear'));
+  const allPresets=el('button',{class:'sm-btn secondary sm-quick-action',type:'button','aria-label':'Clear filters and search',text:'Show all'});
+  allPresets.addEventListener('click',()=>resetQuery());
+  const toolbar=el('div',{class:'sm-toolbar'},[heading,total,sort,toggle,filters,discover,allPresets]);
   if(this.cb.onCapture){
-   const capture=el('button',{class:'sm-btn secondary',text:'+ New preset'});
+   const capture=el('button',{class:'sm-btn secondary','data-action':'capture-preset',text:'+ New preset'});
    capture.addEventListener('click',()=>status.run(async()=>{
-    await this.cb.onCapture!();loaded=undefined;await refresh();
+    if(generation!==this.generation)return;
+    const result=await this.cb.onCapture!();
+    if(generation!==this.generation)return;
+    if(result===false){status.element.textContent='Preset capture canceled.';return;}
+    const receipt=result===true?'Preset captured.':'Capture request completed.';
+    status.element.textContent=receipt;
+    loaded=undefined;await refresh();
+    if(generation===this.generation&&status.element.textContent?.startsWith('Presets could not be loaded.'))status.element.textContent=receipt+' The preset list could not refresh. Reopen Library.';
    }));
    toolbar.append(capture);
   }
   const footer=el('div',{class:'sm-size'},[el('small',{text:'Thumbnail size'}),size]);
-  browser.append(sidebar,el('div',{class:'sm-catalog'},[toolbar,status.element,grid,footer]));
+  browser.append(sidebar,el('div',{class:'sm-catalog'},[toolbar,selectionStrip,status.element,grid,footer]));
   if(this.cb.onChooseKeyframe)container.append(modeBar);
   container.append(browser);showFilters();
   await refresh();

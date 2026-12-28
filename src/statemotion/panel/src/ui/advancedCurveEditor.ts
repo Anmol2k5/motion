@@ -20,7 +20,10 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
   const savedName=el('input',{class:'sm-input','aria-label':'Curve name',placeholder:'My curve'});
   const savedSelect=el('select',{class:'sm-input','aria-label':'Saved curves'});
   const savedActions=el('div',{class:'sm-actionbar'});
-  root.append(note,toolbar,graph,props,status,exchange,savedName,savedSelect,savedActions);
+  const transport=el('div',{class:'sm-curve-transport'});
+  const scrub=el('input',{type:'range',min:'0',max:'1000',step:'1',value:'0','aria-label':'Scrub curve sample time'});
+  const readout=el('small',{class:'sm-curve-readout','aria-label':'Calculated curve sample'});
+  root.append(note,toolbar,graph,transport,props,status,exchange,savedName,savedSelect,savedActions);
   container.append(root);
   const msg=(text:string)=>status.textContent=text;
   function guarded(run:()=>void){try{if(!disposed)run()}catch(e){msg(e instanceof Error?e.message:'Invalid curve change')}}
@@ -28,10 +31,11 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
   function checkSelection(){selected=clamp(selected,0,current.knots.length-1);if(selected===0&&side==='incoming'||selected===current.knots.length-1&&side==='outgoing')side='point'}
   function notify(){options.onChange?.(validateCurve(current))}
   function commit(next:CurveDocument,previous=current){
+    stopPlayback();
     next=validateCurve(next);if(JSON.stringify(next)===JSON.stringify(previous)){current=next;return}
     undo.push(validateCurve(previous));if(undo.length>100)undo.shift();redo=[];current=next;checkSelection();render();notify();msg('Curve updated.');
   }
-  function restore(c:CurveDocument){current=validateCurve(c);checkSelection();render();notify()}
+  function restore(c:CurveDocument){stopPlayback();current=validateCurve(c);checkSelection();render();notify()}
   const mode=el('select',{class:'sm-input','aria-label':'Graph mode'});
   for(const [value,label] of [['value','Value graph'],['speed','Speed graph']])mode.append(el('option',{value,text:label}));
   mode.value=current.mode;
@@ -57,7 +61,35 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
     button('Zoom +',()=>zoom(.65),'curve-zoom-in'),button('Zoom −',()=>zoom(1.55),'curve-zoom-out'),
     button('←',()=>shift(-(to-from)/4),'curve-pan-left'),button('→',()=>shift((to-from)/4),'curve-pan-right'),
     button('Fit',fit,'curve-fit'),el('label',{},[snapInput,'Snap']),gridInput,
-    button('Play',()=>{if(timer){clearInterval(timer);timer=undefined;return}const start=Date.now();timer=setInterval(()=>{if(disposed){clearInterval(timer);return}playhead=((Date.now()-start)%1500)/1500;renderGraph()},60)},'curve-play'));
+    button('Play',()=>togglePlayback(),'curve-play'));
+  const playButton=toolbar.querySelector<HTMLButtonElement>('[data-action="curve-play"]')!;
+  transport.append(scrub,readout);
+  scrub.addEventListener('input',()=>{stopPlayback();playhead=clamp(Number(scrub.value)/1000,0,1);syncTransport()});
+  function syncTransport(){
+    scrub.value=String(Math.round(playhead*1000));
+    const sample=compileCurve(current),ordinate=sample.ordinate(playhead),progress=sample.progress(playhead);
+    const description=(playhead*100).toFixed(1)+'% time \u00b7 '+(current.mode==='speed'?'speed '+ordinate.toFixed(2)+' \u00b7 ':'')+'value '+progress.toFixed(3);
+    readout.textContent=description;scrub.setAttribute('aria-valuetext',description);
+    const line=graph.querySelector('.sm-curve-playhead');
+    if(line){const px=x(playhead);line.setAttribute('x1',String(px));line.setAttribute('x2',String(px));line.setAttribute('visibility',playhead<from||playhead>to?'hidden':'visible')}
+  }
+  function stopPlayback(){
+    if(timer!==undefined){clearInterval(timer);timer=undefined}
+    playButton.textContent='Play';playButton.setAttribute('aria-pressed','false');
+    document.removeEventListener('visibilitychange',stopPlayback);
+  }
+  function togglePlayback(){
+    if(timer!==undefined){stopPlayback();return;}
+    if(playhead>=1)playhead=0;
+    const start=Date.now()-playhead*1500;
+    playButton.textContent='Pause';playButton.setAttribute('aria-pressed','true');
+    document.addEventListener('visibilitychange',stopPlayback);
+    timer=setInterval(()=>{
+      if(disposed||root.isConnected===false||document.hidden){stopPlayback();return;}
+      playhead=((Date.now()-start)%1500)/1500;syncTransport();
+    },60);
+  }
+  playButton.setAttribute('aria-pressed','false');
   const x=(n:number)=>P+(n-from)/(to-from)*(W-2*P);
   const y=(n:number)=>H-P-(n-low)/(high-low)*(H-2*P);
   const coords=(p:CurvePoint)=>({x:x(p.x),y:y(p.y)});
@@ -82,12 +114,12 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
       ${ghost?`<path d="${pointPath(ghost,false)}" stroke="#79747f" fill="none" stroke-width="1.5"/>`:''}
       <path d="${curve}" stroke="#b179ee" fill="none" stroke-width="2.5"/>
       ${current.mode==='speed'?`<path d="${pointPath(current,true)}" stroke="#63c6ce" fill="none" stroke-width="1.5"/>`:''}
-      ${handles}<line x1="${x(playhead)}" x2="${x(playhead)}" y1="${P}" y2="${H-P}" stroke="#c0dbfb"/></svg>`);
-    graph.append(svg);
+      ${handles}<line class="sm-curve-playhead" x1="${x(playhead)}" x2="${x(playhead)}" y1="${P}" y2="${H-P}" stroke="#c0dbfb"/></svg>`);
+    graph.append(svg);syncTransport();
     for(let i=0;i<current.knots.length;i++)for(const s of ['incoming','outgoing','point'] as const){
       const target=svg.querySelector('.curve-h-'+i+'-'+s);
       target?.addEventListener('mousedown',event=>{
-        if(disposed||drag)return;const e=event as MouseEvent;e.preventDefault();selected=i;side=s;
+        if(disposed||drag)return;stopPlayback();const e=event as MouseEvent;e.preventDefault();selected=i;side=s;
         const rect=svg.getBoundingClientRect();if(rect.width<=0||rect.height<=0)return;
         drag={before:validateCurve(current),index:i,side:s,rect};
         document.addEventListener('mousemove',onMove);document.addEventListener('mouseup',onUp);
@@ -164,5 +196,5 @@ export function mountAdvancedCurveEditor(container:HTMLElement,options:AdvancedC
   }
   function render(){mode.value=current.mode;renderGraph();renderFields()}
   refreshSaved();render();
-  return {getCurve:()=>validateCurve(current),setCurve:(doc:CurveDocument)=>{if(disposed)return;if(drag)cancelDrag();commit(doc);fit()},dispose(){disposed=true;if(timer)clearInterval(timer);cancelDrag();detachDrag();root.remove()}};
+  return {getCurve:()=>validateCurve(current),setCurve:(doc:CurveDocument)=>{if(disposed)return;if(drag)cancelDrag();commit(doc);fit()},dispose(){disposed=true;stopPlayback();cancelDrag();detachDrag();root.remove()}};
 }

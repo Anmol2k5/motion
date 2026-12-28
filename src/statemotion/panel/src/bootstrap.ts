@@ -17,13 +17,29 @@ import {checkCompatibility,CompatLevel} from './domain/compatibility.ts';
 import {toggleFavorite} from './domain/favorites.ts';
 import {buildUserPresetFromConfig} from './domain/presetSchema.ts';
 import {BUNDLED_PRESETS} from './starter/bundledPresets.ts';
-import type {PresetRepository,LibraryModel} from './domain/presetStorage.ts';
+import type {PresetRepository} from './domain/presetStorage.ts';
 import type {PremiereAdapter,ApplyReport} from './host/premiereAdapter.ts';
 import type {UserInteraction} from './host/userInteraction.ts';
 export interface PanelDependencies {repo:PresetRepository;adapter:PremiereAdapter;interaction:UserInteraction;licenseController?:LicenseController;nativeBakeAdapter?:NativeBakeAdapter|null;}
+const activePanels=new WeakMap<HTMLElement,()=>void>();
 export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licenseController,nativeBakeAdapter}:PanelDependencies):Promise<void>{
- clear(app);await repo.init();await repo.installBundled(BUNDLED_PRESETS);
- let selectionCount=0,selectionRequest=0;
+ activePanels.get(app)?.();clear(app);await repo.init();await repo.installBundled(BUNDLED_PRESETS);
+ let selectionRequest=0,contextRequest=0,activeTab=0,active=true;
+ let contextTimer:ReturnType<typeof setTimeout>|undefined;
+ const selectionBadge=el('span',{class:'sm-selection-status sm-status-chip',role:'status','aria-live':'polite','data-state':'idle',text:'Check video selection'});
+ const refreshButton=el('button',{class:'sm-btn secondary sm-selection-refresh','data-action':'refresh-selection-context','aria-label':'Refresh video selection',text:'Refresh'});
+ const globalResult=el('div',{class:'sm-global-result',role:'status','aria-live':'polite','data-state':'idle'});
+ const editSelection=el('button',{class:'sm-btn secondary sm-edit-selection','data-action':'edit-current-selection',text:'Edit selection'});
+ editSelection.disabled=true;
+ const resultText=el('span',{class:'sm-global-result-text'});
+ globalResult.append(resultText,editSelection);
+ globalResult.style.display='none';
+ const header=el('div',{class:'sm-panel-header'},[
+  el('div',{class:'sm-panel-heading'},[
+   el('div',{class:'sm-brand'},[el('span',{class:'sm-brand-mark','aria-hidden':'true',text:'S'}),el('strong',{text:'StateMotion'})]),
+  ]),
+  el('div',{class:'sm-selection-context'},[selectionBadge,refreshButton]),
+ ]);
  let curve=linearCurve(),chosenKeyframePreset:StateMotionPreset|undefined;
  let advancedEditor:ReturnType<typeof mountAdvancedCurveEditor>|undefined;
  let nativeBake:ReturnType<typeof mountNativeBakePanel>|undefined;
@@ -32,19 +48,63 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
  let sessionBake=nativeBakeAdapter??null;
  if(nativeBakeAdapter===undefined)try{sessionBake=createNativeBakeAdapter()??null;}catch{/* Unsupported host remains unavailable. */}
  const diagnostic:DiagnosticInput={effectMatchName:EXPECTED_MATCH_NAME,selectionCount:0,contractStatus:'unknown',lastOperation:'none'};
- const record=(report:ApplyReport,label:string)=>{
-  diagnostic.lastOperation=`${label}: ${report.applied.length} applied, ${report.failed.length} failed, ${report.skipped.length} skipped`;
-  diagnostic.lastErrorCode=report.failed.length?'OperationFailed':null;
+ const reflectSelection=async(detection:Awaited<ReturnType<PremiereAdapter['detectSelection']>>,request:number)=>{
+  if(!active||request!==contextRequest)return;
+  const clips=[...detection.supported,...detection.unsupported];
+  const selected=clips.length,compatible=detection.supported.length;
+  diagnostic.selectionCount=selected;diagnostic.selectionStatus=selected?`${selected} video clip(s)`:'none';
+  diagnostic.contractStatus=compatible?'compatible':'unknown';
+  const summary=selected===0?'No video clip selected':
+   `${selected} video clip${selected===1?'':'s'} selected · ${compatible} compatible${compatible<selected?', '+(selected-compatible)+' need check':''}`;
+  if(selectionBadge.textContent!==summary)selectionBadge.textContent=summary;
+  selectionBadge.setAttribute('data-state',selected?'selected':'none');
+  editSelection.disabled=compatible===0;
+  if(!compatible&&clips.length){
+   try{
+    const compat=checkCompatibility(await adapter.getContract(clips[0]));
+    if(active&&request===contextRequest)diagnostic.contractStatus=compat.level===CompatLevel.Ok?'compatible':compat.level===CompatLevel.ReadOnly?'read-only':'incompatible';
+   }catch{/* Selection count was independently read; only the contract is unknown. */}
+  }
+ };
+ const unavailableContext=(request:number)=>{
+  if(!active||request!==contextRequest)return;
+  selectionBadge.textContent='Video selection unavailable';selectionBadge.setAttribute('data-state','unavailable');editSelection.disabled=true;
+  diagnostic.selectionCount=0;diagnostic.selectionStatus='unavailable';diagnostic.contractStatus='unknown';
+ };
+ const invalidateContext=()=>{
+  ++contextRequest;clearTimeout(contextTimer);
+  selectionBadge.textContent='Check video selection';selectionBadge.setAttribute('data-state','idle');editSelection.disabled=true;
+  diagnostic.selectionCount=0;diagnostic.selectionStatus='not checked';diagnostic.contractStatus='unknown';
+ };
+ const refreshContext=async()=>{
+  const request=++contextRequest;
+  selectionBadge.setAttribute('data-state','checking');selectionBadge.textContent='Checking video selection.';editSelection.disabled=true;
+  try{await reflectSelection(await adapter.detectSelection(),request);}
+  catch{unavailableContext(request);}
+ };
+ const record=(report:ApplyReport,label:string,receipt:'applied'|'saved'='applied')=>{
+  diagnostic.lastOperation=`${label}: ${report.applied.length} ${receipt}, ${report.failed.length} failed, ${report.skipped.length} skipped`;
+  diagnostic.lastErrorCode=report.failed.length?'OperationFailed':report.warning?'StorageWriteFailed':null;
+  if(!active)return;
+  resultText.textContent='Last operation — '+diagnostic.lastOperation+(report.warning?' · '+report.warning:'');
+  globalResult.setAttribute('data-state',report.failed.length?'failed':report.applied.length?'applied':'skipped');
+  globalResult.style.display='';
+  if(activeTab<2)void refreshContext();
  };
  const getLibrary=()=>repo.getLibrary();
- const capture=async()=>{
+ const capture=async():Promise<boolean>=>{
+  const route=selectionRequest;
+  const current=()=>active&&route===selectionRequest;
   const before=await adapter.detectSelection(),clip=before.supported[0];if(!clip)throw new Error('Select a compatible clip');
-  const name=await interaction.prompt('Preset name','My StateMotion preset');if(!name?.trim())return;
-  if(!(await adapter.detectSelection()).supported.some(c=>c.clipId===clip.clipId))throw new Error('Selection changed');
+  if(!current())return false;
+  const name=await interaction.prompt('Preset name','My StateMotion preset');if(!name?.trim()||!current())return false;
+  if(!(await adapter.detectSelection()).supported.some(c=>c.clipId===clip.clipId&&c.effectId===clip.effectId))throw new Error('Selection changed');
   const preset=buildUserPresetFromConfig(await adapter.readState(clip),await adapter.getContract(clip));
-  await repo.create({...preset,name:name.trim()});record({applied:[clip.clipId],failed:[],skipped:[],reasons:{}},'Capture preset');
+  if(!current())return false;
+  await repo.create({...preset,name:name.trim()});record({applied:[clip.clipId],failed:[],skipped:[],reasons:{}},'Capture preset','saved');
+  return true;
  };
- const inspector=new InspectorView(adapter,{promptName:initial=>interaction.prompt('Preset name',initial),confirmRemoval:()=>interaction.confirm('Remove StateMotion from selected clips?'),confirmReset:()=>interaction.confirm('Reset StateMotion parameters on selected compatible clips to defaults?'),onOperation:report=>record(report,'Inspector')});inspector.setRepository(repo);
+ const inspector=new InspectorView(adapter,{onBrowsePresets:()=>{libraryView.selectEffectMode();return selectTab(0);},promptName:initial=>interaction.prompt('Preset name',initial),confirmRemoval:()=>interaction.confirm('Remove StateMotion from selected clips?'),confirmReset:()=>interaction.confirm('Reset StateMotion parameters on selected compatible clips to defaults?'),onOperation:report=>record(report,'Inspector')});inspector.setRepository(repo);
  const libraryView=new LibraryView(repo,getLibrary,{
   onCapture:capture,
   onChooseKeyframe:async preset=>{
@@ -52,14 +112,24 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
    await selectTab(tabs.findIndex(tab=>tab.id==='timeline'));
   },
   getSelectionCount:async()=>{const selection=await adapter.detectSelection();return selection.supported.length+selection.unsupported.length;},
-  onApply:async preset=>{
-   const report=await adapter.applyPresetToSelection(preset);record(report,'Apply preset');
+  showSelectionStrip:false,
+  getSelectionSnapshot:async()=>{
+   const request=++contextRequest;
+   try{
+    const detection=await adapter.detectSelection();
+    void reflectSelection(detection,request);
+    return [...new Set([...detection.supported,...detection.unsupported].map(clip=>clip.clipId))];
+   }catch(error){unavailableContext(request);throw error;}
+  },
+  onApply:async(preset,selectionClipIds)=>{
+   const report=await adapter.applyPresetToSelection(preset,selectionClipIds);
    if(report.applied.length){
     inspector.setLastPreset(preset);
     if(supportsKeyframePreset(preset))chosenKeyframePreset=preset;
     try{await repo.updateLibrary(library=>({...library,recentlyUsed:[preset.presetId,...library.recentlyUsed.filter(id=>id!==preset.presetId)].slice(0,12)}));}
-    catch{diagnostic.lastErrorCode='StorageWriteFailed';report.warning='Applied, but recent history could not be saved.';}
+    catch{report.warning='Applied, but recent history could not be saved.';}
    }
+   record(report,'Apply '+preset.name);
    return report;
   },
   onToggleFavorite:async id=>{await repo.updateLibrary(library=>toggleFavorite(library,id));},
@@ -67,7 +137,8 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
  const manage=new ManageView(repo,getLibrary,()=>{},interaction,capture);
  const diagnostics=new DiagnosticsView(()=>({...diagnostic}));
  const license=new LicenseCenterView(licenseController,message=>interaction.confirm(message));
- const tabBar=el('div',{class:'sm-tabs',role:'tablist','aria-label':'StateMotion views'}),views=el('div',{class:'sm-view'});app.append(tabBar,views);
+ const tabBar=el('div',{class:'sm-tabs',role:'tablist','aria-label':'StateMotion views'}),views=el('div',{class:'sm-view'});
+ app.append(header,el('div',{class:'sm-navigation'},[tabBar]),globalResult,views);
  const router=new ViewRouter(views,()=>{diagnostic.lastErrorCode='ViewLoadFailed';});
  const tabs:Array<{id:string;label:string;independent?:boolean;render:(target:HTMLElement)=>void|Promise<void>}>=[{id:'library',label:'Presets',independent:true,render:(target:HTMLElement)=>libraryView.render(target)},
   {id:'inspector',label:'Manage',render:(target:HTMLElement)=>inspector.render(target)},
@@ -87,32 +158,47 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
   {id:'license',label:'License',independent:true,render:(target:HTMLElement)=>license.render(target)}];
  const buttons:HTMLButtonElement[]=[];
  const selectTab=async(index:number):Promise<void>=>{
-  if(!tabs[index])return;
+  if(!active||!tabs[index])return;
+  activeTab=index;
+  invalidateContext();
   inspector.dispose();libraryView.dispose();license.dispose();
   advancedEditor?.dispose();advancedEditor=undefined;nativeBake?.dispose();nativeBake=undefined;
   const request=++selectionRequest;
   buttons.forEach((button,i)=>{button.setAttribute('aria-selected',String(i===index));button.tabIndex=i===index?0:-1;});
   await router.show(async target=>{
    target.id='sm-panel-'+tabs[index].id;target.setAttribute('aria-labelledby','sm-tab-'+tabs[index].id);
-   if(tabs[index].independent){await tabs[index].render(target);return;}
-   try{
-    const detection=await adapter.detectSelection(),clips=[...detection.supported,...detection.unsupported];
-    const compatibility=clips.length?checkCompatibility(await adapter.getContract(clips[0])):null;
-    if(request!==selectionRequest)return;
-    selectionCount=clips.length;diagnostic.selectionCount=selectionCount;diagnostic.selectionStatus=selectionCount?`${selectionCount} clip(s)`:'none';
-    diagnostic.contractStatus=compatibility?.level===CompatLevel.Ok?'compatible':compatibility?.level===CompatLevel.ReadOnly?'read-only':compatibility?'incompatible':'unknown';
-   }catch{
-    if(request!==selectionRequest)return;
-    diagnostic.selectionCount=0;diagnostic.selectionStatus='unavailable';diagnostic.contractStatus='unknown';
+   // Independent browsing, curves, licensing and library organization do
+   // not implicitly query Premiere selection; explicit refresh, an actual
+   // preset operation or a primary-view host selection event may do so.
+   if(!tabs[index].independent){
+    const context=refreshContext();
+    if(tabs[index].id==='diagnostics')await context;
    }
-   if(request===selectionRequest)await tabs[index].render(target);
+   if(active&&request===selectionRequest)await tabs[index].render(target);
   });
  };
  tabs.forEach((tab,index)=>{
-  const button=el('button',{class:'sm-tab',role:'tab',id:'sm-tab-'+tab.id,'data-tab':tab.id,'aria-controls':'sm-panel-'+tab.id,text:tab.label});
+  const button=el('button',{class:'sm-tab',role:'tab',id:'sm-tab-'+tab.id,'data-tab':tab.id,'data-primary':String(index<2),'aria-controls':'sm-panel-'+tab.id,text:tab.label});
   button.addEventListener('click',()=>selectTab(index));
   button.addEventListener('keydown',event=>{let next=index;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;event.preventDefault();buttons[next].focus();return selectTab(next);});
   buttons.push(button);tabBar.append(button);
+ });
+ refreshButton.addEventListener('click',async()=>{
+  if(tabs[activeTab].id==='inspector'||tabs[activeTab].id==='diagnostics')await selectTab(activeTab);else await refreshContext();
+ });
+ editSelection.addEventListener('click',()=>selectTab(1));
+ let unsubscribe:(()=>void)|undefined;
+ try{unsubscribe=adapter.watchChanges?.(()=>{
+  if(!active)return;
+  invalidateContext();
+  if(activeTab>=2)return;
+  selectionBadge.setAttribute('data-state','checking');
+  selectionBadge.textContent='Checking video selection.';
+  contextTimer=setTimeout(()=>{if(active&&activeTab<2)void refreshContext();},150);
+ });}catch{/* Manual refresh remains available on older Premiere releases. */}
+ activePanels.set(app,()=>{
+  active=false;++contextRequest;++selectionRequest;clearTimeout(contextTimer);unsubscribe?.();
+  inspector.dispose();libraryView.dispose();license.dispose();advancedEditor?.dispose();nativeBake?.dispose();
  });
  await selectTab(0);
 }

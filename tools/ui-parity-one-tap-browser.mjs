@@ -1,0 +1,182 @@
+// Actual Chromium with synthetic Adobe API only; no Premiere certification.
+import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync,realpathSync,readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {tmpdir} from 'node:os';
+import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
+import path from 'node:path';
+async function main() {
+const root=path.resolve(import.meta.dirname,'..'),panel=path.join(root,'src/statemotion/panel'),out=path.join(root,'build/ui-parity-one-tap');
+mkdirSync(out,{recursive:true});
+const temp=mkdtempSync(path.join(tmpdir(),'sm-one-tap-'));
+const bindingSource=readFileSync(path.join(root,'shared/generated/parameterBindings.ts'),'utf8');
+const bindings=[...bindingSource.matchAll(/  \{ logicalId: (.+) \},/g)].map(m=>Function('return ({logicalId:'+m[1]+'})')());
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const assets=Object.fromEntries(['main.js','main.css'].map(n=>[n,readFileSync(path.join(panel,'dist',n))]));
+function installSyntheticHost(bindings){
+ class Folder{constructor(name=''){this.name=name;this.entries=new Map()}async getEntry(name){if(!this.entries.has(name))throw Error('missing');return this.entries.get(name)}async createFolder(name){const child=new Folder(name);this.entries.set(name,child);return child}async createFile(name){const parent=this,file={name,text:'',async read(){return this.text},async write(text){this.text=text},async delete(){parent.entries.delete(name)}};this.entries.set(name,file);return file}async getEntries(){return [...this.entries.values()]}}
+ class PointF{constructor(x,y){this.x=x;this.y=y}}
+ class Color{constructor(red,green,blue,alpha=1){Object.assign(this,{red,green,blue,alpha})}}
+ const data=new Folder(),stats={commits:0,creates:0,audioReads:0};
+ let locked=false;
+ function makeEffect(){const values=bindings.map(b=>b.nativeType==='POPUP'?b.defaultVal+1:b.nativeType==='POINT'?new PointF(50,50):b.nativeType==='ANGLE'?b.defaultVal*180/Math.PI:b.nativeType==='COLOR'?new Color(1,1,1):b.defaultVal);
+ return {values,getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>bindings.length,getParam(index){return {displayName:bindings[index].wireName,getStartValue:async()=>({value:{value:values[index]}}),createKeyframe(value){if(!locked)throw Error('Unlocked keyframe');return {value:{value}}},createSetValueAction(key){if(!locked)throw Error('Unlocked value write');return {run:()=>values[index]=key.value.value}}}}}}
+ function makeItem(){const components=[];const chain={getComponentCount:()=>components.length,getComponentAtIndex:i=>components[i],createAppendComponentAction(effect){if(!locked)throw Error('Unlocked insertion');return {run:()=>components.push(effect)}},createRemoveComponentAction(effect){if(!locked)throw Error('Unlocked removal');return {run:()=>components.splice(components.indexOf(effect),1)}}};
+ return {components,createAddVideoTransitionAction(){throw Error('Not used')},createRemoveVideoTransitionAction(){throw Error('Not used')},getComponentChain:async()=>chain};}
+ let video=makeItem();const audio={getComponentChain:async()=>{stats.audioReads++;throw Error('Audio must not be inspected')}};
+ let selected=[audio,video];
+ const sequence={guid:'fixture-sequence',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:'0'}),getSelection:async()=>({getTrackItems:async()=>selected})};
+ const project={guid:'fixture-project',getActiveSequence:async()=>sequence,lockedAccess(callback){if(locked)throw Error('Nested lock');locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error('Unlocked transaction');const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());stats.commits++;return true}};
+ window.require=name=>name==='premierepro'?{Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>{stats.creates++;return makeEffect()}},PointF,Color}:name==='uxp'?{storage:{localFileSystem:{getDataFolder:async()=>data}}}:null;
+ window.qa={stats,get video(){return video},selectAudioOnly(){selected=[audio]},selectLinked(){selected=[audio,video]},freshLinked(){video=makeItem();selected=[audio,video]},nativeValue(id){return video.components[0]?.values[bindings.findIndex(b=>b.logicalId===id)]}};
+}
+const fixture='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/main.css"></head><body><div id="app"></div><script>('+installSyntheticHost.toString()+')('+JSON.stringify(bindings)+');</script><script src="/main.js"></script></body></html>';
+const server=createServer((req,res)=>{
+ const name=req.url?.slice(1);
+ if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(fixture);}
+ else if(Object.hasOwn(assets,name??'')){res.setHeader('Content-Type',name.endsWith('.css')?'text/css':'application/javascript');res.end(assets[name]);}
+ else {res.statusCode=404;res.end();}
+});
+let browser,socket,stderr='';
+const evidence={scope:'CHROMIUM_SYNTHETIC_ADOBE_HOST_ONLY',assets:Object.fromEntries(Object.entries(assets).map(([name,bytes])=>[name,{bytes:bytes.length,sha256:hash(bytes)}])),checks:[],screenshots:[]};
+try {
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const url='http://127.0.0.1:'+server.address().port+'/';
+ browser=spawn(process.env.CHROMIUM||'chromium',['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--remote-debugging-port=0','--user-data-dir='+path.join(temp,'profile'),'about:blank'],{env:{...process.env,XDG_CACHE_HOME:path.join(temp,'cache')},stdio:['ignore','ignore','pipe']});
+ const endpoint=await new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error('Chromium startup timeout')),15000);
+  browser.on('error',error=>{clearTimeout(timer);reject(error);});
+  browser.stderr.on('data',chunk=>{stderr+=chunk;const m=stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(m){clearTimeout(timer);resolve(m[1]);}});
+ });
+ socket=new WebSocket(endpoint);
+ await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});
+ let n=0;const pending=new Map();
+ socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id&&pending.has(m.id)){const waiter=pending.get(m.id);pending.delete(m.id);m.error?waiter.reject(Error(m.error.message)):waiter.resolve(m.result);}});
+ const cmd=(method,params={},sessionId)=>new Promise((resolve,reject)=>{const id=++n;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));});
+ const {targetId}=await cmd('Target.createTarget',{url:'about:blank'});
+ const {sessionId}=await cmd('Target.attachToTarget',{targetId,flatten:true});
+ await cmd('Page.enable',{},sessionId);
+ await cmd('Page.navigate',{url},sessionId);
+ let ready=false;
+ for(let i=0;i<150&&!ready;i++){
+  try{ready=(await cmd('Runtime.evaluate',{expression:'location.href==='+JSON.stringify(url)+'&&document.readyState==="complete"&&!!window.qa',returnByValue:true},sessionId)).result.value===true;}catch(error){if(!/context|navigation/i.test(error.message))throw error;}
+  if(!ready)await new Promise(r=>setTimeout(r,40));
+ }
+ if(!ready)throw Error('Fixture page never reached ready state');
+ await cmd('Emulation.setDeviceMetricsOverride',{width:360,height:820,deviceScaleFactor:1,mobile:false},sessionId);
+ const evaluate=async code=>{
+  const expression='(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const until=async fn=>{for(let i=0;i<180;i++){const v=fn();if(v)return v;await wait(30);}throw Error("DOM expectation timed out")};const check=(ok,msg)=>{if(!ok)throw Error(msg)};const card=name=>[...document.querySelectorAll(".sm-card")].find(c=>c.getAttribute("aria-label")===name);'+code+'})()';
+  const result=await cmd('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},sessionId);
+  if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description??JSON.stringify(result.exceptionDetails));
+  return result.result.value;
+ };
+ const shot=async name=>{const png=Buffer.from((await cmd('Page.captureScreenshot',{format:'png'},sessionId)).data,'base64');writeFileSync(path.join(out,name),png);evidence.screenshots.push({name,sha256:hash(png)});};
+ evidence.checks.push(await evaluate(`
+  await until(()=>document.querySelectorAll('.sm-card').length===105);
+  check(document.querySelector('#app').scrollWidth<=innerWidth+1,'360px root overflow');
+  check(qa.stats.commits===0&&qa.stats.creates===0,'Startup wrote host');
+  const search=document.querySelector('[aria-label="Search presets"]');
+  const discover=document.querySelector('[aria-label="Find disappearance presets"]');
+  check(discover,'Missing one-click Disappear discovery');discover.click();
+  await until(()=>card('Soft Exit')&&document.querySelectorAll('.sm-card').length<105);
+  document.querySelector('[aria-label="Clear filters and search"]').click();
+  await until(()=>document.querySelectorAll('.sm-card').length===105);
+  search.value='disappear';search.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>card('Soft Exit')&&document.querySelectorAll('.sm-card').length<105);
+  check(!card('Quiet Fade'),'Disappearance search includes fade-in');
+  check(qa.stats.commits===0,'Search wrote host');
+  const preview=card('Soft Exit').querySelector('.sm-preview');check(preview,'Missing card preview');preview.click();
+  await wait(100);check(qa.stats.commits===0&&qa.stats.creates===0,'Preview wrote host');
+  return {name:'105 original presets; Disappear search finds Soft Exit, excludes Quiet Fade; preview does not apply',pass:true,matchingCards:document.querySelectorAll('.sm-card').length};
+ `));
+ await shot('disappear-search-360.png');
+ evidence.checks.push(await evaluate(`
+  card('Soft Exit').click();await until(()=>qa.stats.commits===1);await wait(150);
+  check(qa.stats.creates===1&&qa.video.components.length===1,'Fresh one-click attach did not create exactly one effect');
+  check(qa.stats.audioReads===0,'Linked audio inspected');
+  check(qa.nativeValue('transform.opacity.a')===100&&qa.nativeValue('transform.opacity.b')===0&&qa.nativeValue('transform.scaleX.b')===90,'Soft Exit values incorrect');
+  check(qa.stats.commits===1,'One click did not create one transaction');
+  check(document.body.textContent.includes('1 applied, 0 failed, 0 skipped'),'Missing apply receipt');
+  return {name:'One Soft Exit card click: linked video only, one effect and transaction; 100→0 opacity, B scale 90%',pass:true,stats:{...qa.stats}};
+ `));
+ await shot('soft-exit-applied-360.png');
+ evidence.checks.push(await evaluate(`
+  const search=document.querySelector('[aria-label="Search presets"]');
+  search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>document.querySelectorAll('.sm-card').length===105);
+  search.value='quiet fade';search.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>card('Quiet Fade'));
+  card('Quiet Fade').click();await until(()=>qa.stats.commits===2);await wait(150);
+  check(qa.stats.creates===1&&qa.video.components.length===1,'Reapply added duplicate effect');
+  check(qa.nativeValue('transform.opacity.a')===0&&qa.nativeValue('transform.opacity.b')===100&&qa.nativeValue('transform.scaleX.b')===100,'Old state values not fully reset');
+  qa.selectAudioOnly();card('Quiet Fade').click();
+  await until(()=>document.body.textContent.includes('Select a video clip'));
+  check(qa.stats.commits===2&&qa.stats.creates===1&&qa.stats.audioReads===0,'Audio-only selection mutated host');
+  search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>document.querySelectorAll('.sm-card').length===105);
+  return {name:'Quiet Fade reuses effect and resets prior values; audio-only refusal; all 105 restored',pass:true,stats:{...qa.stats}};
+ `));
+ await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:820,deviceScaleFactor:1,mobile:false},sessionId);
+ await evaluate("await wait(100);check(document.querySelector('#app').scrollWidth<=innerWidth+1,'660px overflow');return true;");
+ await shot('full-library-660.png');
+ evidence.checks.push(await evaluate(`
+  qa.selectLinked();document.querySelector('[data-tab="inspector"]').click();
+  await until(()=>document.querySelector('.sm-state-btn[data-endpoint="A"]'));
+  const a=document.querySelector('.sm-state-btn[data-endpoint="A"]'),b=document.querySelector('.sm-state-btn[data-endpoint="B"]'),stage=document.querySelector('.sm-stage');
+  check(a.querySelector('.sm-state-thumb .sm-subject').getAttribute('opacity')==='0','State A thumbnail did not represent zero opacity');
+  check(b.querySelector('.sm-state-thumb .sm-subject').getAttribute('opacity')==='1','State B thumbnail did not represent full opacity');
+  a.click();check(stage.getAttribute('data-stage-mode')==='A','A selection failed');
+  check(stage.querySelector('.sm-subject').getAttribute('opacity')==='0','A sample opacity wrong');
+  check(stage.querySelector('.sm-guides').getAttribute('visibility')==='visible','Transparent A endpoint must remain editable');
+  const guides=document.querySelector('.sm-guide-toggle');guides.click();check(stage.querySelector('.sm-guides').getAttribute('visibility')==='hidden','Guide toggle did not hide guides');guides.click();
+  b.click();check(stage.getAttribute('data-stage-mode')==='B','B selection failed');
+  check(stage.querySelector('.sm-subject').getAttribute('opacity')==='1','B sample opacity wrong');
+  check(document.body.textContent.includes('Illustrative artwork - not actual clip pixels'),'Sample does not identify its evidence boundary');
+  check(qa.stats.commits===2,'Changing preview endpoint or guide toggles wrote to host');
+  return {name:'Independent A/B thumbnails and endpoint previews; zero-opacity editable guides; toggle safe; schematic labelled; no host write',pass:true};
+ `));
+ await shot('state-b-edit-660.png');
+ // Read the locked source presets independently; evaluate each card in actual browser DOM.
+ const presetDir=path.join(panel,'presets/bundled');
+ const originals=readdirSync(presetDir).filter(n=>n.endsWith('.stmpreset')).map(n=>JSON.parse(readFileSync(path.join(presetDir,n),'utf8')));
+ const ids=['transform.scaleX.a','transform.scaleY.a','transform.opacity.a','transform.scaleX.b','transform.scaleY.b','transform.opacity.b'];
+ const expected=originals.map(p=>({name:p.name,values:Object.fromEntries(ids.map(id=>[id,p.parameters[id]===undefined?bindings.find(b=>b.logicalId===id).defaultVal:p.parameters[id]*100]))}));
+ evidence.checks.push(await evaluate('const expected='+JSON.stringify(expected)+';'+`
+  document.querySelector('[data-tab="library"]').click();
+  await until(()=>document.querySelector('[aria-label="Clear filters and search"]'));
+  document.querySelector('[aria-label="Clear filters and search"]').click();
+  await until(()=>document.querySelectorAll('.sm-card').length===105);
+  check(expected.length===105,'Original source preset count changed');
+  check(new Set([...document.querySelectorAll('.sm-card')].map(c=>c.getAttribute('aria-label'))).size===105,'Original card names duplicated');
+  const start={...qa.stats},names=[];
+  for(const preset of expected){
+   const current=card(preset.name);check(current,'Missing original card '+preset.name);
+   qa.freshLinked();
+   const before={...qa.stats};current.click();
+   await until(()=>qa.stats.commits===before.commits+1&&!document.querySelector('[aria-label="Search presets"]').disabled&&document.body.textContent.includes('1 applied, 0 failed, 0 skipped'));
+   check(qa.stats.creates===before.creates+1&&qa.video.components.length===1,'Not exactly one effect and transaction for '+preset.name);
+   check(qa.stats.audioReads===0,'Audio chain inspected for '+preset.name);
+   for(const [id,value] of Object.entries(preset.values))check(Math.abs(qa.nativeValue(id)-value)<1e-8,preset.name+' '+id+' native state mismatch');
+   names.push(preset.name);
+  }
+  check(qa.stats.commits-start.commits===105&&qa.stats.creates-start.creates===105,'Expected 105 one-click operations');
+  return {name:'All 105 preset cards clicked in actual Chromium DOM on fresh synthetic linked clips; one effect/transaction, verified A/B scale and opacity, no audio inspection',pass:true,count:names.length,commits:qa.stats.commits-start.commits,creates:qa.stats.creates-start.creates,audioReads:qa.stats.audioReads,names};
+ `));
+ await cmd('Target.closeTarget',{targetId});
+ evidence.passed=true;
+ console.log('PASS actual Chromium DOM one-tap disappearance + reapply; synthetic Adobe host only');
+} catch(error){evidence.passed=false;evidence.failure=String(error.message??error);throw error;} finally{
+ writeFileSync(path.join(out,'report.json'),JSON.stringify(evidence,null,2)+'\n');
+ writeFileSync(path.join(out,'browser.log'),stderr);
+ server.close();
+ // Close the disposable browser through CDP before trying to remove its profile.
+ if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:9999999,method:'Browser.close'}));
+ if(browser)await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGTERM');resolve();},5000).unref();}});
+ socket?.close();
+ try{
+  if(path.dirname(realpathSync(temp))!==realpathSync(tmpdir())||!path.basename(temp).startsWith('sm-one-tap-'))throw Error('Refusing to remove unexpected browser fixture profile');
+  rmSync(temp,{recursive:true,force:true,maxRetries:12,retryDelay:250});
+ }catch(error){evidence.cleanupFailure=String(error.message??error);console.error('Browser fixture cleanup failed: '+evidence.cleanupFailure);process.exitCode=1;writeFileSync(path.join(out,'report.json'),JSON.stringify(evidence,null,2)+'\n');}
+}
+}
+await main();
