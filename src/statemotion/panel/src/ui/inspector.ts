@@ -16,7 +16,7 @@ export interface InspectorOptions {
   confirmReset?:()=>Promise<boolean>;
   onOperation?:(report:ApplyReport)=>void;
 }
-const ENUMS:Record<string,string[]>={ProgressMode:['A to B','B to A','A to B to A','B to A to B','Hold A','Hold B','Manual'],AlignmentMode:['Clip Start','Clip End','Entire Clip'],EasingMode:['Linear','Ease In','Ease Out','Ease In/Out','Custom Bezier','Spring','Bounce']};
+const ENUMS:Record<string,string[]>={ProgressMode:['A to B','B to A','A to B to A','B to A to B','Hold A','Hold B','Manual'],AlignmentMode:['Clip Start','Clip End','Entire Clip'],EasingMode:['Linear','Ease In','Ease Out','Ease In/Out','Bezier','Spring','Bounce']};
 const displayNumber=(value:number)=>String(Number(value.toFixed(6)));
 export class InspectorView {
   private generation=0;
@@ -206,23 +206,32 @@ export class InspectorView {
     if(clip.effectId)for(const button of batch.querySelectorAll('button'))button.disabled=true;
     transferSections.push(this.section('Batch update',[batch,count]));
     let syncCurve=()=>{};
+    const refreshFields=new Map<string,()=>void>();
+    const symmetry=new Set<string>();
+    const opposite:Record<string,string>={left:'right',right:'left',top:'bottom',bottom:'top'};
 
-    const write=async(values:Record<string,ParameterValue>,restore:()=>void,refreshAfter=false)=>status.run(async()=>{
+    const write=async(values:Record<string,ParameterValue>,restore:()=>void)=>status.run(async()=>{
       try{
        if(generation!==this.generation)throw Error('View changed');
+       // Link opposing edges in a single undoable host transaction.
+       for(const [id,value] of Object.entries(values)){
+         const [group,edge,side]=id.split('.');
+         if(group==='crop'&&opposite[edge]&&symmetry.has(side))values['crop.'+opposite[edge]+'.'+side]=value;
+       }
        await this.adapter.writeParameters(clip,values,{...snapshot});
        if(generation!==this.generation)return;
        Object.assign(snapshot,values);preview.refresh();syncCurve();
-       this.notice='First clip parameters updated.';status.element.textContent=this.notice;
+       this.notice='';status.element.textContent='';
        this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});
-       if(refreshAfter&&generation===this.generation)await this.render(container);
+       for(const id of Object.keys(values))refreshFields.get(id)?.();
       }
       catch(error){restore();this.options.onOperation?.({applied:[],failed:[clip.clipId],skipped:[],reasons:{[clip.clipId]:'Parameter write failed'}});throw error;}
     });
     const field=(binding:ParameterBinding):HTMLElement=>{
       const id=binding.logicalId,value=()=>snapshot[id]??canonicalDefault(id)!;
       const label=binding.wireName.replace(/^SM /,'');
-      const wrap=el('label',{class:'sm-control-row'},[el('span',{class:'sm-control-label',text:label})]);
+      const caption=id==='transition.easing'?'Easing Type':label.replace(/ [AB]$/,'').replace(/^Crop /,'');
+      const wrap=el('label',{class:'sm-control-row'},[el('span',{class:'sm-control-label',text:caption})]);
       const common={'data-param':id,'aria-label':label};
       if(binding.nativeType==='POINT'){
         const fields:Record<string,HTMLInputElement>={};
@@ -233,19 +242,23 @@ export class InspectorView {
           input.addEventListener('change',()=>{const number=Number(input.value);if(!input.value.trim()||!Number.isFinite(number)){input.value=displayNumber(point()[axis]*100);return;}
             return write({[id]:{...point(),[axis]:number/100}},()=>{input.value=displayNumber(point()[axis]*100);});});wrap.append(input);
         }
+        refreshFields.set(id,()=>{for(const axis of ['x','y'] as const)fields[axis].value=displayNumber(point()[axis]*100);});
         wrap.append(el('span',{text:'%'}));return wrap;
       }
       if(binding.nativeType==='POPUP'){
         const select=el('select',{...common,class:'sm-select'});
         ENUMS[binding.enumRef].forEach((text,index)=>{const option=el('option',{text,value:String(index)});option.selected=index===value();select.append(option);});select.value=String(value());
+        refreshFields.set(id,()=>{select.value=String(value());});
         select.addEventListener('change',()=>write({[id]:Number(select.value)},()=>{select.value=String(value());}));wrap.append(select);return wrap;
       }
       if(binding.nativeType==='CHECKBOX'){
         const checkbox=el('input',{...common,type:'checkbox'});checkbox.checked=value()===true;
+        refreshFields.set(id,()=>{checkbox.checked=value()===true;});
         checkbox.addEventListener('change',()=>write({[id]:checkbox.checked},()=>{checkbox.checked=value()===true;}));wrap.append(checkbox);return wrap;
       }
       if(binding.nativeType==='COLOR'){
         const input=el('input',{...common,type:'color',value:String(value())});
+        refreshFields.set(id,()=>{input.value=String(value());});
         input.addEventListener('change',()=>write({[id]:input.value},()=>{input.value=String(value());}));wrap.append(input);return wrap;
       }
       const percent=/^(transform\.(scale|opacity)|crop\.|shadow\.opacity|glow\.amount|transition\.(manualProgress|anticipation|overshoot))/.test(id);
@@ -258,6 +271,7 @@ export class InspectorView {
         input.value=displayNumber(Number(value())*factor);
         if(slider)slider.value=input.value;
       };
+      refreshFields.set(id,restore);
       const commit=()=>{
         const number=Number(input.value);
         if(!input.value.trim()||!Number.isFinite(number)){restore();return;}
@@ -281,7 +295,7 @@ export class InspectorView {
       if(value!==undefined){
         const reset=el('button',{class:'sm-field-reset',type:'button',text:'↺','aria-label':'Reset '+binding.wireName,'data-default':id});
         reset.addEventListener('click',async()=>{
-          await write({[id]:value},()=>{},true);
+          await write({[id]:value},()=>{});
         });
         line.append(reset);
       }
@@ -290,20 +304,51 @@ export class InspectorView {
     for(const [prefix,title] of [['transition.','Transition'],['motionBlur.','Motion Blur'],['transform.','Transform'],['crop.','Crop & Mask'],['stroke.','Stroke'],['glow.','Glow'],['shadow.','Drop Shadow']]){
       const bindings=BINDINGS.filter(b=>b.logicalId.startsWith(prefix));
       if(prefix==='transition.'){
-        const order=['durationSeconds','delaySeconds','alignment','mode','easing'];
+        const order=['durationSeconds','delaySeconds','alignment','mode','manualProgress','easing'];
         const rank=(b:ParameterBinding)=>{const i=order.indexOf(b.logicalId.slice(prefix.length));return i<0?order.length:i;};
         bindings.sort((a,b)=>rank(a)-rank(b));
       }
-      const controls=bindings.filter(b=>!/[.][ab]$/.test(b.logicalId)).map(row);
+      const controls:HTMLElement[]=bindings.filter(b=>!/[.][ab]$/.test(b.logicalId)).map(row);
       if(prefix==='transition.'){
         const ids=['transition.curveX1','transition.curveY1','transition.curveX2','transition.curveY2'];
         const editor=new CurveEditor(curve=>{
           void write({...Object.fromEntries(ids.map((id,index)=>[id,curve[index]])),'transition.easing':4},syncCurve);
         });
+        // Each menu sets one handle of the existing cubic. Preserve the other
+        // handle and report Custom after a free drag or external adjustment.
+        const handles=[['Linear',1/3,1/3],['Quad',.25,0],['Cubic',.42,0],['Quart',.55,0],['Quint',.64,0]] as const;
+        const presets=['Ease Out','Ease In'].map((name,index)=>{
+          const select=el('select',{class:'sm-select','aria-label':name});
+          const custom=el('option',{value:'custom',text:'Custom'});custom.disabled=true;select.append(custom);
+          handles.forEach(([text],i)=>select.append(el('option',{value:String(i),text})));
+          const offset=index*2;
+          const coordinate=(n:number)=>index?1-n:n;
+          const sync=(curve:number[])=>{
+            const i=handles.findIndex(([,x,y])=>Math.abs(curve[offset]-coordinate(x))<1e-6&&Math.abs(curve[offset+1]-coordinate(y))<1e-6);
+            select.value=i<0?'custom':String(i);
+          };
+          select.addEventListener('change',()=>{
+            const shape=handles[Number(select.value)];
+            if(!shape)return;
+            return write({[ids[offset]]:coordinate(shape[1]),[ids[offset+1]]:coordinate(shape[2]),'transition.easing':4},syncCurve);
+          });
+          const label=el('label',{class:'sm-control-row'},[el('span',{class:'sm-control-label',text:name}),select]);
+          const reset=el('button',{class:'sm-field-reset',type:'button',text:'↺','aria-label':'Reset '+name});
+          reset.addEventListener('click',()=>write({
+            [ids[offset]]:canonicalDefault(ids[offset])!,
+            [ids[offset+1]]:canonicalDefault(ids[offset+1])!,
+          },syncCurve));
+          const line=el('div',{class:'sm-field'},[label,reset]);
+          return {line,sync};
+        });
+        const general=controls.slice(0,5);
+        const timing=el('div',{class:'sm-timing'},[controls[5],...presets.map(p=>p.line),...controls.slice(6)]);
+        const fields=[...controls];
         syncCurve=()=>{
           const curve=ids.map(id=>Number(snapshot[id]??canonicalDefault(id)));
           editor.setCurve(curve);
           const ease=Number(snapshot['transition.easing']??canonicalDefault('transition.easing'));
+          for(const preset of presets){preset.sync(curve);preset.line.style.display=ease===4?'':'none';}
           const normalized={...snapshot,'transition.mode':0,'transition.alignment':2};
           const shaped=snapshot['transition.anticipation']||snapshot['transition.overshoot'];
           editor.setResponse(ease===4&&!shaped?null:createProgressSample({parameters:normalized}),ease===4);
@@ -313,18 +358,37 @@ export class InspectorView {
               id.startsWith('transition.spring.')?ease===5:
               id.startsWith('transition.bounce.')?ease===6:
               id==='transition.manualProgress'?snapshot['transition.mode']===6:true;
-            timing.children[i].setAttribute('style',visible?'':'display:none');
+            fields[i].setAttribute('style',visible?'':'display:none');
           });
           for(const id of [...ids,'transition.easing']){
             const field=container.querySelector<HTMLInputElement>('[data-param="'+id+'"]');
             if(field)field.value=displayNumber(Number(snapshot[id]??canonicalDefault(id)));
           }
         };
-        const timing=el('div',{class:'sm-timing'},controls);
-        controls.splice(0,controls.length,el('div',{class:'sm-easing-grid'},[timing,editor.getElement()]));
+        controls.splice(0,controls.length,el('div',{class:'sm-transition-main'},general),
+          this.section('Easing',[el('div',{class:'sm-easing-grid'},[timing,editor.getElement()])],true));
       }
       if(bindings.some(b=>b.logicalId.endsWith('.a'))){
         const pair=el('div',{class:'sm-pair'});
+        if(prefix==='crop.'){
+          const flags=el('div',{class:'sm-compact'},[el('span',{text:'Symmetrical Crop'})]);
+          for(const state of ['a','b']){
+            const link=el('input',{type:'checkbox','aria-label':'Symmetrical Crop '+state.toUpperCase()});
+            link.addEventListener('change',async()=>{
+              if(!link.checked){symmetry.delete(state);return;}
+              const edge=(side:string)=>'crop.'+side+'.'+state;
+              const patch:ParameterValues={};
+              for(const side of ['left','top']){
+                const value=snapshot[edge(side)]??canonicalDefault(edge(side))!;
+                if(value!==(snapshot[edge(opposite[side])]??canonicalDefault(edge(opposite[side]))))patch[edge(opposite[side])]=value;
+              }
+              if(Object.keys(patch).length)await write(patch,()=>{link.checked=false;});
+              if(link.checked)symmetry.add(state);
+            });
+            flags.append(el('label',{},[link,el('span',{text:state.toUpperCase()})]));
+          }
+          controls.push(flags);
+        }
         const rows=bindings.filter(b=>b.logicalId.endsWith('.a'));
         const routes=el('div',{class:'sm-row-routes'},[el('strong',{text:'⇄','aria-hidden':'true'})]);
         for(const a of rows){
@@ -338,7 +402,7 @@ export class InspectorView {
                 const patch:ParameterValues={};
                 if(icon!=='←')patch[right]=snapshot[left]??canonicalDefault(left)!;
                 if(icon!=='→')patch[left]=snapshot[right]??canonicalDefault(right)!;
-                await write(patch,()=>{},true);
+                await write(patch,()=>{});
               });
               group.append(button);
             }

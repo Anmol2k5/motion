@@ -18,9 +18,10 @@ export function transfer(values:ParameterValues,route:Route,include:Set<string>)
 }
 
 export function sameSettings(a:ParameterValues,b:ParameterValues){
+ const normalized=(v:ParameterValues[string])=>v==="frameCenter"||v==="sourceCenter"?{x:.5,y:.5}:v;
  const near=(x:number,y:number)=>Math.abs(x-y)<1e-6;
- return Object.keys(a).length===Object.keys(b).length&&Object.entries(a).every(([key,x])=>{
-  const y=b[key];
+ return Object.keys(a).length===Object.keys(b).length&&Object.entries(a).every(([key,raw])=>{
+  const x=normalized(raw),y=normalized(b[key]);
   if(typeof x==='number'&&typeof y==='number')return near(x,y);
   if(typeof x==='object'&&typeof y==='object')return near(x.x,y.x)&&near(x.y,y.y);
   return x===y;

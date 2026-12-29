@@ -217,6 +217,84 @@ try {
   const clickToReceiptMs={p50:times[Math.ceil(times.length*.5)-1],p95:times[Math.ceil(times.length*.95)-1],max:times[times.length-1]};
   return {clickToReceiptMs,name:'All 105 preset cards clicked in actual Chromium DOM on fresh synthetic linked clips; one effect/transaction, verified A/B scale and opacity, no audio inspection',pass:true,count:names.length,commits:qa.stats.commits-start.commits,creates:qa.stats.creates-start.creates,audioReads:qa.stats.audioReads,names};
  `));
+ await evaluate("document.querySelector('[data-tab=inspector]').click();await until(()=>document.querySelector('.sm-preview-title'));return true;");
+ // Read back every editable binding through a fresh selection after committing it.
+ evidence.checks.push(await evaluate(`
+  const panel=()=>document.querySelector('#sm-panel-inspector');
+  const inputs=()=>[...panel().querySelectorAll('[data-param]')];
+  const value=f=>f.type==='checkbox'?f.checked:f.value;
+  const id=f=>f.dataset.param+(f.dataset.axis||'');
+  const fields=inputs(), keys=new Set(fields.map(f=>f.dataset.param));
+  check(keys.size===69,'Expected 69 editable parameters, got '+keys.size);
+  const expected={},start=qa.stats.commits;
+  for(const f of fields){
+    const key=id(f), old=value(f), n=Number(old);
+    if(f.type==='checkbox')f.checked=!old;
+    else if(f.type==='color')f.value=old==='#336699'?'#996633':'#336699';
+    else if(f.tagName==='SELECT')f.value=String((n+1)%f.options.length);
+    else if(f.dataset.axis)f.value=String(n===42?45:42);
+    else if(key.includes('curveX1'))f.value=String(n===0.15?.2:.15);
+    else if(key.includes('curveX2'))f.value=String(n===.85?.8:.85);
+    else if(key.startsWith('crop.'))f.value=String(n===7?8:7);
+    else if(key.startsWith('transform.scale'))f.value=String(n===87?88:87);
+    else if(key==='motionBlur.samples')f.value=String(n===16?17:16);
+    else if(key==='transition.bounce.count')f.value=String(n===3?4:3);
+    else f.value=String(n===.5?.6:.5);
+    expected[key]=value(f);
+    check(expected[key]!==old,'No change for '+key);
+    const before=qa.stats.commits;
+    f.dispatchEvent(new Event('change',{bubbles:true}));
+    await until(()=>!f.disabled);
+    check(qa.stats.commits===before+1,'Wrong commit count for '+key+' '+panel().querySelector('.sm-operation-status').textContent);
+  }
+  const refresh=panel().querySelector('[data-action="refresh"]');
+  refresh.click();await until(()=>!refresh.isConnected&&inputs().length===fields.length);
+  for(const f of inputs()){
+   const a=value(f),b=expected[id(f)];
+   check(a===b||Math.abs(Number(a)-Number(b))<1e-5,'Readback '+id(f)+' was '+a+' expected '+b);
+  }
+  return {name:'Manage fields write and refresh',pass:true,bindings:keys.size,fields:fields.length,commits:qa.stats.commits-start,ids:[...keys]};
+ `));
+ evidence.checks.push(await evaluate(`
+  const actions=[...document.querySelectorAll('[data-pair]')],resets=[...document.querySelectorAll('[data-default]')];
+  check(actions.length===69&&resets.length===69,'Parameter actions missing');
+  const run=async(b)=>{
+   const before=qa.stats.commits;b.click();await until(()=>!b.disabled);
+   check(qa.stats.commits===before+1,'No transaction for '+b.outerHTML);
+  };
+  const snapshot=id=>JSON.stringify(qa.nativeValue(id));
+  for(const b of actions){
+   const a=b.dataset.pair,z=a.slice(0,-1)+'b';
+   // Copying makes both sides identical. Give the next route distinct inputs.
+   if(snapshot(a)===snapshot(z)){
+    const f=document.querySelector('[data-param="'+a+'"]');
+    if(f.type==='checkbox')f.checked=!f.checked;
+    else if(f.type==='color')f.value=f.value==='#123456'?'#abcdef':'#123456';
+    else f.value=Number(f.value)===12?'15':'12';
+    f.dispatchEvent(new Event('change',{bubbles:true}));
+    await until(()=>!f.disabled);
+   }
+   const av=snapshot(a),bv=snapshot(z);
+   check(av!==bv,'Indistinguishable test values for '+a);
+   await run(b);
+   check(snapshot(a)===(b.dataset.route==='→'?av:bv)&&snapshot(z)===(b.dataset.route==='←'?bv:av),'Pair mismatch '+a);
+  }
+  for(const b of resets)await run(b);
+  check(!qa.stats.audioReads,'Unexpected audio access');
+  return {name:'Paired transfers and property resets',pass:true,actions:actions.length,resets:resets.length};
+ `));
+ await evaluate(`
+   const change=async(f,v)=>{f.value=v;f.dispatchEvent(new Event('change'));await until(()=>!f.disabled)};
+   await change(document.querySelector('[data-param="transition.easing"]'),'4');
+   await change(document.querySelector('[aria-label="Ease Out"]'),'2');
+   await change(document.querySelector('[aria-label="Ease In"]'),'4');
+   check(qa.nativeValue('transition.curveX1')===.42&&qa.nativeValue('transition.curveX2')===.36,'Handle menus');
+   const slider=document.querySelector('[aria-label="Preview time"]');
+   slider.value='1000';slider.dispatchEvent(new Event('input'));
+   document.querySelector('.sm-view').scrollTop=0;
+   await wait(100);return true;
+ `);
+ await shot('easing-660.png');
  await cmd('Target.closeTarget',{targetId});
  evidence.passed=true;
  console.log('PASS actual Chromium DOM one-tap disappearance + reapply; synthetic Adobe host only');
