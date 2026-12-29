@@ -403,15 +403,13 @@ Render(
         posB.x, posB.y, sxb, syb, rb, anchorB.x, anchorB.y, ob);
 
     std::vector<statemotion::Pixel> srcPix, dstPix;
-    smWorldToPixels(src, srcFormat.layout, srcPix);
-    statemotion::hostdiag::pixels(diagnosticFrame,"decoded-input",srcPix);
     struct Ctx { const std::vector<statemotion::Pixel> *buf; int w; };
     Ctx ctx{&srcPix, SW};
     auto sample = [](void *user, int x, int y) -> statemotion::Pixel {
         const auto *c = static_cast<const Ctx *>(user);
         return (*c->buf)[static_cast<size_t>(y) * c->w + x];
     };
-    dstPix.resize(static_cast<size_t>(W) * H);
+
 
     statemotion::FrameRenderInput frame;
     frame.a=A; frame.b=B;
@@ -422,6 +420,7 @@ Render(
         dur,delay,manual,static_cast<statemotion::EasingMode>(statemotion::native::popupValue(easingIdx,7,bindingRevision)),
         {cx1,cy1,cx2,cy2,springFreq,springDamp,springVel,bounceCount,bounceHDecay,bounceTDecay,bounceHang,anticipation,overshoot});
     if (!statemotion::evaluateProgress(frame.progress).ok) {
+        smWorldToPixels(src, srcFormat.layout, srcPix);
         statemotion::world::identityPixels(srcPix, SW, SH, dstPix, W, H);
         statemotion::licensing::enforceRenderEntitlement(dstPix, W, H);
         statemotion::hostdiag::pixels(diagnosticFrame,"identity-fallback-output",dstPix);
@@ -504,10 +503,23 @@ Render(
     fxB.glowEnabled=glowEnB;
     fxB.glowAmount=(glowAmountB/100.0);
     fxB.glowRadius=glowRadiusB;
+    const auto plans=statemotion::framePlans(frame);
     if(diagnosticFrame){
-        const auto plans=statemotion::framePlans(frame);
         if(!plans.empty())statemotion::hostdiag::plan(diagnosticFrame,plans.front(),statemotion::evaluateProgress(frame.progress).result.easedProgress);
     }
+    bool identityVerified=false;
+    // An unlicensed render always proceeds through watermark enforcement.
+    if (statemotion::licensing::commercialAllowsCleanPixels() &&
+        statemotion::world::copyIdentityWorld(plans,
+            src->data,SW,SH,src->rowbytes,srcFormat.layout,
+            dst->data,W,H,dst->rowbytes,dstFormat.layout,diagnosticFrame?&identityVerified:nullptr)) {
+        if(diagnosticFrame&&!identityVerified)return finish(PF_Err_INTERNAL_STRUCT_DAMAGED);
+        statemotion::hostdiag::status(diagnosticFrame,"identity-byte-copy",0);
+        return finish(PF_Err_NONE);
+    }
+    smWorldToPixels(src, srcFormat.layout, srcPix);
+    statemotion::hostdiag::pixels(diagnosticFrame,"decoded-input",srcPix);
+    dstPix.resize(static_cast<size_t>(W)*H);
     const bool usedCuda=statemotion::cuda::tryRender(frame,srcPix.data(),dstPix.data(),W,H);
     const bool usedOpenCL=!usedCuda&&statemotion::compute::tryRender(frame,srcPix.data(),dstPix.data(),W,H);
     statemotion::hostdiag::status(diagnosticFrame,usedCuda?"backend-cuda":usedOpenCL?"backend-opencl":"backend-cpu",0);

@@ -3,6 +3,7 @@
 #include "opencl_buffer_cache.hpp"
 #include "cuda_ptx.hpp"
 #include <mutex>
+#include <chrono>
 #include <memory>
 #include <cstdlib>
 #ifdef _WIN32
@@ -120,7 +121,7 @@ public:
         if(!healthy||!input||!output||!packed.pack(plans,w,h)||
            !compute::bufferSizes(packed.sw,packed.sh,w,h,packed.count*sizeof(packed.data[0]),
                                  packed.needsGlow,sizeof(Pixel),sizes))return false;
-        if(push(context))return false;
+        if(push(context)){healthy=false;return false;}
         Handle previous{};
         const bool ok=dispatch(packed,input,output,w,h,sizes);
         healthy=pop(&previous)==0&&previous==context&&ok;
@@ -129,15 +130,33 @@ public:
 };
 inline std::mutex mutex;
 inline std::unique_ptr<Device> device;
-inline void shutdown(){std::lock_guard<std::mutex> guard(mutex);device.reset();}
+inline std::chrono::steady_clock::time_point nextAttempt{};
+inline void shutdown(){
+    std::lock_guard<std::mutex> guard(mutex);
+    device.reset();
+    nextAttempt={};
+}
 inline bool tryRender(const FrameRenderInput& frame,const Pixel* src,Pixel* dst,int w,int h) noexcept {
     try{
         const auto flag=std::getenv("STATEMOTION_ENABLE_CUDA");
         if(!flag||flag[0]!='1'||flag[1]||w<=0||h<=0||size_t(w)*h<256*1024u)return false;
         std::unique_lock<std::mutex> guard(mutex,std::try_to_lock);
         if(!guard.owns_lock())return false;
-        if(!device)device=std::make_unique<Device>();
-        return device->ready()&&device->run(framePlans(frame),src,dst,w,h);
+        // Never keep a poisoned context or its VRAM until application exit.
+        // Only one worker retries after cooldown, never in the failed frame.
+        constexpr auto cooldown=std::chrono::seconds(10);
+        if(!device){
+            const auto now=std::chrono::steady_clock::now();
+            if(now<nextAttempt)return false;
+            nextAttempt=now+cooldown;
+            device=std::make_unique<Device>();
+        }
+        const bool completed=device->ready()&&device->run(framePlans(frame),src,dst,w,h);
+        if(!device->ready()){
+            device.reset();
+            nextAttempt=std::chrono::steady_clock::now()+cooldown;
+        }
+        return completed;
     }catch(...){return false;}
 }
 }

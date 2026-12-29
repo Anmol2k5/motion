@@ -17,7 +17,7 @@ import { evaluateProgress, type ProgressInput } from '../../src/statemotion/prog
 const root=path.resolve(import.meta.dirname,'../..');
 const diskDir=path.join(root,'src/statemotion/panel/presets/bundled');
 const diskNames=readdirSync(diskDir).filter(p=>p.endsWith('.stmpreset')).sort();
-assert.ok(BUNDLED_PRESETS.length>0,'No bundled presets');
+assert.ok(BUNDLED_PRESETS.length>=105,'Expected all 105 shipped presets');
 assert.deepEqual(diskNames,BUNDLED_PRESETS.map(p=>p.presetId+'.stmpreset').sort(),'Disk preset set and generated panel library diverged');
 assert.equal(new Set(BUNDLED_PRESETS.map(p=>p.presetId)).size,BUNDLED_PRESETS.length,'duplicate preset IDs');
 assert.equal(new Set(BUNDLED_PRESETS.map(p=>p.name)).size,BUNDLED_PRESETS.length,'duplicate preset names');
@@ -27,6 +27,18 @@ type Point={x:number,y:number};
 const finite=(v:unknown):number=>{assert.ok(typeof v==='number'&&Number.isFinite(v));return v;};
 const fmt=(value:unknown)=>finite(value).toPrecision(17);
 
+// Original four contexts remain unchanged. Additional 25/30/50/59.94 tests
+// include odd extents and different source and output aspect ratios.
+const contexts=[
+  [48,30,48,30,1,24,2],
+  [40,56,40,56,1001,30000,24],
+  [64,36,44,36,1,60,210],
+  [48,48,23,36,1001,24000,84],
+  [36,64,36,64,1,25,125],
+  [36,45,48,27,1,30,150],
+  [63,27,45,27,1,50,25],
+  [64,36,35,63,1001,60000,90],
+];
 function presetCode(p:typeof BUNDLED_PRESETS[number]):string {
   function value(id:string):ParameterValue {
     used.add(id);
@@ -91,13 +103,6 @@ function presetCode(p:typeof BUNDLED_PRESETS[number]):string {
   const a=canonical('a'),b=canonical('b'),effects=fx('a')+fx('b');
   const gradient=n('stroke.gradientCycleSpeed');
   const blurEnabled=n('motionBlur.enabled')!==0, angle=n('motionBlur.shutterAngle'), samples=n('motionBlur.samples');
-  const contexts=[
-    // output width/height, source width/height, ticks per frame, timescale, clip frames
-    [48,30,48,30,1,24,2],             // two-frame edit
-    [40,56,40,56,1001,30000,24],       // 29.97fps portrait
-    [64,36,44,36,1,60,210],            // nested-aspect layer (host-independent)
-    [48,48,23,36,1001,24000,84],       // distinct source/sequence dimensions
-  ];
   let code='{ Scenario s; s.id='+JSON.stringify(p.presetId)+';\n';
   code+='s.input.a='+a+';\ns.input.b='+b+';\n'+effects;
   code+='s.input.gradientCycleSpeed='+fmt(gradient)+';\n';
@@ -127,8 +132,7 @@ function presetCode(p:typeof BUNDLED_PRESETS[number]):string {
   return code+'}\n';
 }
 
-const testPreamble='inline std::vector<Scenario> makeScenarios(){std::vector<Scenario> scenarios;\n';
-let code=testPreamble;
+let code='', calls='';
 for(const p of BUNDLED_PRESETS) {
   const checked=validatePreset(p); assert.ok(checked.ok,p.presetId+': '+checked.errors.join('; '));
   const raw=readFileSync(path.join(diskDir,p.presetId+'.stmpreset'),'utf8');
@@ -136,10 +140,13 @@ for(const p of BUNDLED_PRESETS) {
   const exact=validatePreset(JSON.parse(raw)); assert.ok(exact.ok,'Invalid shipped JSON '+p.presetId);
   assert.deepEqual(deserializePreset(raw),p,'Shipped JSON/TS preset mismatch '+p.presetId);
   assert.equal(serializePreset(deserializePreset(serializePreset(p))),serializePreset(p),'unstable preset round-trip');
-  code+=presetCode(p);
+  // Avoid a single very large function exhausting compilers in CI.
+  const fn='generate'+BUNDLED_PRESETS.indexOf(p);
+  code+='void '+fn+'(std::vector<Scenario>& scenarios)'+presetCode(p);
+  calls+=fn+'(scenarios);\n';
 }
 assert.deepEqual([...used].sort(),[...ids].sort(),'Native render fixture mappings must explicitly cover all nonmetadata contract IDs; extend harness for new revisions');
-code+='return scenarios;}\n';
+code+='inline std::vector<Scenario> makeScenarios(){std::vector<Scenario> scenarios;\n'+calls+'return scenarios;}\n';
 
 // Minimal lossless P6->PNG conversion for the generated visual evidence;
 // standard Node zlib only, no image library or extra package dependencies.
@@ -183,11 +190,12 @@ try {
   const ppmPath=path.join(temp,'preset-contact-sheet.ppm');
   // Relative output name avoids narrowing an arbitrary Unicode Windows user
   // temp path through the native program's argv/standard file open.
-  const run=spawnSync(binary,[path.basename(ppmPath)],{cwd:temp,encoding:'utf8',maxBuffer:16*1024*1024});
+  const video=process.argv.includes('--soft-exit-video');
+  const run=spawnSync(binary,[path.basename(ppmPath),...(video?['soft-exit']:[])],{cwd:temp,encoding:'utf8',maxBuffer:16*1024*1024});
   if(run.status!==0)throw Error('CPU oracle failed:\n'+run.stdout+'\n'+run.stderr);
   const rows=run.stdout.trim().split('\n').filter(l=>l.includes('\t')).map(line=>{
-    const [presetId,frames,visible,maxAlpha]=line.split('\t');
-    return {presetId,frames:Number(frames),visibleFrames:Number(visible),maxAlpha:Number(maxAlpha)};
+    const [presetId,frames,visible,maxAlpha,maxPixelError,maxProgressError]=line.split('\t');
+    return {presetId,frames:Number(frames),visibleFrames:Number(visible),maxAlpha:Number(maxAlpha),maxPixelError:Number(maxPixelError),maxProgressError:Number(maxProgressError)};
   });
   assert.deepEqual(rows.map(r=>r.presetId).sort(),BUNDLED_PRESETS.map(p=>p.presetId).sort());
   assert.ok(rows.every(r=>Number.isInteger(r.frames)&&r.frames>0&&r.visibleFrames>0));
@@ -195,6 +203,7 @@ try {
   assert.equal(contact.width,328);assert.equal(contact.height,rows.length*38-2);
   const report={scope:'SDK-free actual production C++ CPU renderer and TS/native progress parity; synthetic source frames, not Premiere/AME host validation',
     schemaVersion:SCHEMA_VERSION,bindingRevision:BINDING_REVISION,parameterCount:PARAMETER_COUNT,
+    contexts:contexts.map(([width,height,sourceWidth,sourceHeight,step,scale,frames])=>({width,height,sourceWidth,sourceHeight,step,scale,frames})),
     presetCount:rows.length,renderScenarios:rows.reduce((a,b)=>a+b.frames,0),results:rows,
     contactSheet:{file:'preset-contact-sheet.png',sha256:createHash('sha256').update(contact.png).digest('hex'),
       width:contact.width,height:contact.height,sourceDimensions:[44,36],outputDimensions:[64,36],fps:60,clipFrames:210,sampleFrames:[0,52,105,157,210],
@@ -202,6 +211,41 @@ try {
   const reportDir=path.join(root,'build/quality');mkdirSync(reportDir,{recursive:true});
   writeFileSync(path.join(reportDir,'preset-contact-sheet.png'),contact.png);
   writeFileSync(path.join(reportDir,'preset-render-report.json'),JSON.stringify(report,null,2)+'\n');
+  const gates=['previewAccuracy','oneClick','effectInsertion','stateA','stateB','intermediate','durationAndAlignment','endpoint','undoRedo','saveReopen','export','audioPreserved'];
+  const csv=(fields:unknown[])=>fields.map(field=>'"'+String(field).replaceAll('"','""')+'"').join(',');
+  const matrix=[csv(['presetId','name','CPU.frames','CPU.visible','CPU.maxRGBAError','CPU.maxProgressError','CPU.visualRow','CPU.result',...gates.map(g=>'Premiere.'+g),'Premiere.evidence'])];
+  for (const [index,row] of rows.entries()) {
+    const preset=BUNDLED_PRESETS.find(p=>p.presetId===row.presetId)!;
+    assert.ok(row.maxPixelError<=1e-6&&row.maxProgressError<1e-6,'invalid numeric regression result');
+    matrix.push(csv([row.presetId,preset.name,row.frames,row.visibleFrames,row.maxPixelError,row.maxProgressError,index+1,'PASS',...gates.map(()=>'UNTESTED'),'']));
+  }
+  writeFileSync(path.join(reportDir,'preset-acceptance.csv'),matrix.join('\r\n')+'\r\n');
+  const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  const visualRows=rows.map((r,i)=>{
+    const p=BUNDLED_PRESETS.find(p=>p.presetId===r.presetId)!;
+    return `<tr><td>${i+1}</td><th scope="row">${escape(p.name)}<small>${escape(p.category)}</small></th>
+      <td><div class="frames" style="background-position:0 -${38*i}px"></div></td>
+      <td>${r.visibleFrames} / ${r.frames}</td><td>${r.maxPixelError.toExponential(3)}</td><td>${r.maxProgressError.toExponential(3)}</td></tr>`;
+  }).join('\n');
+  const html=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>StateMotion preset checks</title><style>
+  body{background:#15161a;color:#eef0f6;font:15px system-ui;margin:3vw auto;width:min(94vw,1080px)}
+  h1{margin:0 0 12px}p{line-height:1.55;max-width:82ch;color:#c2c7d4}
+  table{border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums;width:100%;font-size:14px}
+  td,th{text-align:left;padding:9px 12px;border-bottom:1px solid #343641}
+  td:first-child,small{color:#a8acc0}small{display:block;font-weight:normal}
+  .frames{width:328px;height:36px;background-image:url(data:image/png;base64,${contact.png.toString('base64')})}
+  thead th{position:sticky;top:0;background:#303146;color:#dadcff;z-index:1}
+  </style><h1>StateMotion · ${rows.length} presets</h1>
+  <p>CPU rendering passed for ${report.renderScenarios} samples. All Premiere checks are pending. Each strip shows synthetic footage over a checkerboard, sampled at 60 fps on a 3.5-second timeline. The last column of the strip is the exclusive endpoint.</p>
+  <p>Visible counts samples with alpha above 10⁻⁸ across eight contexts. Errors are maximum absolute normalized differences from the direct CPU reference driven by TypeScript timing. The render tolerance is 10⁻⁶.</p>
+  <table><thead><tr><th>#</th><th>Preset</th><th>Frames · 0 / 52 / 105 / 157 / 210</th><th>Visible</th><th>RGBA error</th><th>Timing error</th></tr></thead>
+  <tbody>${visualRows}</tbody></table></html>`;
+  writeFileSync(path.join(reportDir,'preset-visual-review.html'),html);
+  if(video){
+    const check=spawnSync(process.env.PYTHON||'python3',[path.join(root,'tools/quality/soft-exit-video.py'),temp,reportDir],{stdio:'inherit'});
+    if(check.error||check.status!==0)throw Error('Soft Exit evidence failed: '+(check.error?.message??check.status));
+  }
   console.log(run.stdout.trim());
   console.log('PASS: report at build/quality/preset-render-report.json');
 } finally {rmSync(temp,{recursive:true,force:true});}

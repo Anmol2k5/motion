@@ -26,6 +26,42 @@ int main(){
         auto* q=&src[1+(H-1-y)*Stride+x*4];
         q[0]=static_cast<unsigned char>(20+y*50);q[1]=static_cast<unsigned char>(50+x*30);q[2]=static_cast<unsigned char>(240-x*30);q[3]=0;
     }
+    // Straight BGRA with zero alpha can contain meaningful hidden RGB. The
+    // legacy conversion would replace those bytes with black on a neutral frame.
+    std::vector<CpuRenderPlan> neutral(3,plan(RendererTransformState{},W,H));
+    std::array<unsigned char,H*Stride+2> packed;
+    packed.fill(0xCC);
+    bool compared=false;
+    require(copyIdentityWorld(neutral,src.data()+1,W,H,Stride,bgra,
+                              packed.data()+1+(H-1)*Stride,W,H,-Stride,bgra,&compared)&&compared,
+            "signed neutral copy accepted and checked");
+    for(int y=0;y<H;++y) {
+        require(!std::memcmp(&src[1+y*Stride],&packed[1+(H-1-y)*Stride],W*4),"exact zero-alpha RGB");
+        for(int j=W*4;j<Stride;++j)require(packed[1+y*Stride+j]==0xCC,"no padding writes");
+    }
+    auto overlap=src;
+    require(copyIdentityWorld(neutral,overlap.data()+1,W,H,Stride,bgra,
+                              overlap.data()+1+(H-1)*Stride,W,H,-Stride,bgra,&compared)&&compared,
+            "overlapping reversed copy");
+    for(int y=0;y<H;++y)
+        require(!std::memcmp(&src[1+y*Stride],&overlap[1+(H-1-y)*Stride],W*4),"preserve unread source rows");
+    auto original=packed;
+    for(int failure=0;failure<5;++failure){
+        auto candidate=neutral;
+        auto& mid=candidate[1];
+        if(failure==0)mid.identityTransform=false;
+        if(failure==1)mid.opacity=.9999;
+        if(failure==2)mid.fullyTransparent=true;
+        if(failure==3)mid.hasGlow=true;
+        if(failure==4)mid.hasStroke=true;
+        require(!copyIdentityWorld(candidate,src.data()+1,W,H,Stride,bgra,packed.data()+1,W,H,Stride,bgra),
+                "moving or non-neutral shutter sample must render");
+    }
+    require(!copyIdentityWorld(neutral,src.data()+1,W,H,Stride,bgra,packed.data()+1,W,H,Stride,argb),
+            "different layout must render");
+    require(!copyIdentityWorld(neutral,src.data()+1,W,H,Stride,bgra,packed.data()+1,W-1,H,Stride,bgra),
+            "different dimensions must render");
+    require(packed==original,"failed fast path leaves destination untouched");
     std::vector<Pixel> decoded;worldToPixels(src.data()+1,W,H,Stride,bgrx,decoded);
     for(int y=0;y<H;++y)for(int x=0;x<W;++x){
         auto p=decoded[y*W+x];

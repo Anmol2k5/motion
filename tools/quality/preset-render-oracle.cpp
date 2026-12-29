@@ -84,7 +84,7 @@ std::vector<sm::Pixel> reference(const Scenario& s, Source& src) {
     }
     return out;
 }
-struct Totals {int frames=0; int visible=0; double maxAlpha=0;};
+struct Totals {int frames=0; int visible=0; double maxAlpha=0,maxPixelError=0,maxProgressError=0;};
 // Each contact-sheet row shows 5 frames from the 60fps, 3.5s render context
 // on a neutral checkerboard. The map order matches the TSV report.
 constexpr int contactWidth=64,contactHeight=36,contactColumns=5,contactGap=2;
@@ -120,10 +120,12 @@ void writeContactSheet(const char* file,const std::map<std::string,Filmstrip>& r
     }
     if(!f)throw std::runtime_error("could not write contact sheet");
 }
+#include "soft-exit-proof.hpp"
+
 int main(int argc,char** argv) {
     std::map<std::string,Totals> results;
     std::map<std::string,Filmstrip> contact;
-    if(argc!=2){std::fprintf(stderr,"Usage: preset-quality <contact-sheet.ppm>\n");return 2;}
+    if(argc!=2 && !(argc==3 && std::string(argv[2])=="soft-exit")){std::fprintf(stderr,"Usage: preset-quality <contact-sheet.ppm> [soft-exit]\n");return 2;}
     try {
         const auto scenarios=makeScenarios();
         if(scenarios.empty())throw std::runtime_error("no preset scenarios generated");
@@ -145,6 +147,8 @@ int main(int argc,char** argv) {
             const auto expected=reference(s,src);
             require(!src.outOfBounds,s,"sampler access outside source");
             auto& totals=results[s.id]; ++totals.frames;
+            totals.maxProgressError=std::max({totals.maxProgressError,std::abs(result.result.linearProgress-s.linear),
+                std::abs(result.result.easedProgress-s.eased)});
             double maxAlpha=0;
             for(size_t p=0;p<size;++p) {
                 const auto pixel=actual[p];
@@ -153,6 +157,8 @@ int main(int argc,char** argv) {
                 require(pixel.r<=pixel.a+1e-9&&pixel.g<=pixel.a+1e-9&&pixel.b<=pixel.a+1e-9,s,"invalid premultiplied alpha");
                 require(close(pixel,repeat[p],0),s,"non-deterministic repeated render");
                 require(close(pixel,expected[p],1e-6),s,"render differs from direct CPU render with TS progress");
+                totals.maxPixelError=std::max({totals.maxPixelError,std::abs(pixel.r-expected[p].r),
+                    std::abs(pixel.g-expected[p].g),std::abs(pixel.b-expected[p].b),std::abs(pixel.a-expected[p].a)});
                 maxAlpha=std::max(maxAlpha,pixel.a);
             }
             totals.visible += maxAlpha>1e-8;
@@ -165,11 +171,12 @@ int main(int argc,char** argv) {
             // A future deliberate A/B fully-transparent preset must be called out
             // rather than silently counted as quality certified.
             if(!t.visible)anyBlank=true;
-            std::printf("%s\t%d\t%d\t%.9g\n",id.c_str(),t.frames,t.visible,t.maxAlpha);
+            std::printf("%s\t%d\t%d\t%.9g\t%.17g\t%.17g\n",id.c_str(),t.frames,t.visible,t.maxAlpha,t.maxPixelError,t.maxProgressError);
         }
         if(anyBlank)throw std::runtime_error("a preset is fully transparent in every sampled frame; review intent");
         if(contact.size()!=results.size())throw std::runtime_error("missing contact sheet preset");
         writeContactSheet(argv[1],contact);
+        if(argc==3)softExitProof(scenarios);
         std::printf("Verified %zu unique presets, %zu render scenarios\n",results.size(),scenarios.size());
         return 0;
     } catch(const std::exception& e) {

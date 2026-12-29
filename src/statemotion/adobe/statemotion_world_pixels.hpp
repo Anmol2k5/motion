@@ -86,6 +86,59 @@ inline int physicalRow(int y,int h,WorldLayout layout) noexcept {
     return layout.bottomUp?h-1-y:y;
 }
 
+// Converting straight alpha to premultiplied values loses the RGB of a
+// completely transparent pixel. For a truly neutral operation keep the raw
+// samples, including HDR headroom. The caller must first authorize clean pixels.
+inline bool copyIdentityWorld(const std::vector<CpuRenderPlan>& plans,
+        const void* source,int sw,int sh,std::ptrdiff_t srcStride,WorldLayout srcLayout,
+        void* destination,int dw,int dh,std::ptrdiff_t dstStride,WorldLayout dstLayout,
+        bool* verified=nullptr) {
+    if(verified)*verified=false;
+    if(sw!=dw||sh!=dh||srcLayout.depth!=dstLayout.depth||
+       srcLayout.order!=dstLayout.order||srcLayout.alpha!=dstLayout.alpha||
+       dstLayout.alpha==AlphaEncoding::Opaque||
+       !validWorldLayout(source,sw,sh,srcStride,srcLayout)||
+       !validWorldLayout(destination,dw,dh,dstStride,dstLayout)||plans.empty())return false;
+    for(const auto& p:plans){
+        if(p.srcW!=sw||p.srcH!=sh||!p.identityTransform||p.fullyTransparent||
+           p.opacity!=1.0||p.hasCropMask||p.hasShadow||p.hasGlow||p.hasStroke)return false;
+    }
+    if(source==destination&&srcStride==dstStride&&srcLayout.bottomUp==dstLayout.bottomUp){
+        if(verified)*verified=true;
+        return true;
+    }
+
+    const auto bytes=std::size_t(sw)*bytesPerPixel(srcLayout.depth);
+    const auto* src=static_cast<const unsigned char*>(source);
+    auto* dst=static_cast<unsigned char*>(destination);
+    const auto sourceRow=[&](int y){return src+physicalRow(y,sh,srcLayout)*srcStride;};
+    const auto destRow=[&](int y){return dst+physicalRow(y,dh,dstLayout)*dstStride;};
+    // Hosts may alias the two worlds. Row-wise memmove is insufficient if
+    // writing one row would overwrite a different, unread source row.
+    const auto address=[](const void* p){return reinterpret_cast<std::uintptr_t>(p);};
+    const auto lowSrc=address(src+(std::min)(std::ptrdiff_t(0),(sh-1)*srcStride));
+    const auto lowDst=address(dst+(std::min)(std::ptrdiff_t(0),(dh-1)*dstStride));
+    const auto overlaps=lowSrc<=lowDst
+        ? lowDst-lowSrc < (sh-1)*std::abs(srcStride)+bytes
+        : lowSrc-lowDst < (dh-1)*std::abs(dstStride)+bytes;
+    std::vector<unsigned char> saved;
+    if(overlaps){
+        saved.resize(bytes*sh);
+        for(int y=0;y<sh;++y)std::memcpy(saved.data()+y*bytes,sourceRow(y),bytes);
+    }
+    for(int y=0;y<dh;++y)
+        std::memcpy(destRow(y),overlaps?saved.data()+y*bytes:sourceRow(y),bytes);
+    if(verified){
+        *verified=true;
+        for(int y=0;y<dh;++y)
+            if(std::memcmp(destRow(y),overlaps?saved.data()+y*bytes:sourceRow(y),bytes)){
+                *verified=false;
+                break;
+            }
+    }
+    return true;
+}
+
 inline statemotion::Pixel fromChannels(const double (&c)[4], WorldLayout layout) noexcept {
     const bool bgra=layout.order==ChannelOrder::BGRA;
     Pixel p{c[bgra?2:1],c[bgra?1:2],c[bgra?0:3],
