@@ -21,7 +21,7 @@ function fixture(){
   const components=[component],chain={getComponentCount:()=>components.length,getComponentAtIndex:(i:number)=>components[i]};
   const item:any={getSpeed:async()=>1,isSpeedReversed:async()=>0,isAdjustmentLayer:async()=>false,getProjectItem:async()=>({isSequence:async()=>false}),
     getInPoint:async()=>time(start),getOutPoint:async()=>time(end),getStartTime:async()=>time('0'),getEndTime:async()=>time(start),
-    createAddVideoTransitionAction(){},getComponentChain:async()=>chain,getName:async()=> 'Fixture'};
+    createAddVideoTransitionAction(){throw Error('Not used')},createRemoveVideoTransitionAction(){throw Error('Not used')},getComponentChain:async()=>chain,getName:async()=> 'Fixture'};
   let selected=[item],transactions=0,lock=false,playhead='0',afterCommit=()=>{};
   const seq={guid:'seq',getTimebase:async()=>frame,getPlayerPosition:async()=>time(playhead),getSelection:async()=>({getTrackItems:async()=>selected})};
   const project={guid:'project',getActiveSequence:async()=>seq,lockedAccess:(callback:()=>void)=>{lock=true;try{callback()}finally{lock=false}},
@@ -150,4 +150,55 @@ console.log('PASS adjacent-pair fixture: one insert-only transaction, unchanged 
  const pairReview=await pair.adapter.reviewPair(pairRequest);
  assert.equal((await pair.adapter.commitPair(pairReview)).count,9);
  assert.equal(touched,0);
+}
+// Audio shares many timeline methods, but has none of the video-only methods.
+function linkedAudio(f:ReturnType<typeof fixture>){
+ const {createAddVideoTransitionAction:_a,createRemoveVideoTransitionAction:_r,...audio}=f.item;
+ return {...audio,getName:async()=> 'Linked audio',getComponentChain:async()=>({getComponentCount:()=>0})};
+}
+{
+ const f=fixture(),audio=linkedAudio(f);f.setSelected([audio,f.item]);
+ const r=await f.adapter.review(request);assert.equal(r.totalKeys,30);
+ const result=await f.adapter.commit(r);assert.equal(result.verified,true);
+ assert.equal(f.transactions(),1);
+ assert.equal((await f.adapter.restore(result.receipt,['Scale'])).verified,true);
+ assert.equal(f.transactions(),2);
+}
+{
+ const f=fixture();f.setSelected([linkedAudio(f)]);
+ await assert.rejects(f.adapter.review(request),/ordinary video clips/);
+ assert.equal(f.transactions(),0);
+}
+{
+ const f=animated();f.setSelected([linkedAudio(f),f.item]);
+ const r=await f.adapter.reviewPair(pairRequest);assert.equal(r.originalCount,4);
+ assert.equal((await f.adapter.commitPair(r)).verified,true);
+ assert.equal(f.transactions(),1);
+}
+
+console.log('PASS linked video/audio bake, verified restore, pair easing and audio-only refusal; video-only actions');
+
+{
+ const f=fixture();
+ f.item.isDisabled=async()=>true;
+ await assert.rejects(f.adapter.review(request),/Enable this video/);
+ f.item.isDisabled=async()=>false;
+ let offline=false;
+ f.item.getProjectItem=async()=>({isSequence:async()=>false,isOffline:async()=>offline});
+ const review=await f.adapter.review(request);
+ offline=true;
+ await assert.rejects(f.adapter.commit(review),/offline/);
+ assert.equal(f.transactions(),0);
+ offline=false;
+ const {receipt}=await f.adapter.commit(await f.adapter.review(request));
+ offline=true;
+ await assert.rejects(f.adapter.restore(receipt,['Scale']),/offline/);
+ assert.equal(f.transactions(),1);
+ assert.equal(f.p.keys.size,30);
+}
+{
+ const f=animated();
+ f.item.getProjectItem=async()=>({isSequence:async()=>false,isOffline:async()=>true});
+ await assert.rejects(f.adapter.reviewPair(pairRequest),/offline/);
+ assert.equal(f.transactions(),0);
 }

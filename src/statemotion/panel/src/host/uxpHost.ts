@@ -1,3 +1,4 @@
+import {assertClipEnabled,assertOnline,EditBlocked} from './editability.ts';
 import {videoSelection} from './videoSelection.ts';
 // Premiere Pro 26.3 UXP adapter. Runtime calls follow @adobe/premierepro.
 
@@ -8,7 +9,7 @@ import { toNative, toCanonical } from './valueConversion.ts';
 import { BINDINGS, getBinding } from '../../../../../shared/generated/parameterBindings.ts';
 
 const MATCH_NAME = 'AE.io.github.anmol2k5.statemotion.effect';
-type Runtime = Pick<premierepro, 'Project' | 'VideoFilterFactory' | 'PointF' | 'Color'> & Partial<Pick<premierepro,'Constants'|'TrackItemSelection'|'EventManager'>>;
+type Runtime = Pick<premierepro, 'Project' | 'VideoFilterFactory' | 'PointF' | 'Color'> & Partial<Pick<premierepro,'ClipProjectItem'|'Constants'|'TrackItemSelection'|'EventManager'>>;
 
 type Project = NonNullable<Awaited<ReturnType<Runtime['Project']['getActiveProject']>>>;
 type ActionFactory=()=>unknown;
@@ -26,7 +27,17 @@ function loadRuntime(): Runtime {
 
 export class UxpHostBridge implements HostBridge {
   private readonly items = new Map<string, any>();
-  private readonly ids = new WeakMap<object, string>();
+  private ids = new WeakMap<object, string>();
+  private timeline = '';
+  private pendingTimeline = '';
+  private syncTimeline(project:Project|null|undefined, sequence:{guid:unknown}|null|undefined){
+    const timeline=project&&sequence?JSON.stringify([String(project.guid),String(sequence.guid)]):'';
+    if(timeline!==this.timeline){
+      this.timeline=timeline;
+      this.items.clear();
+      this.ids=new WeakMap();
+    }
+  }
   private readonly effectIds=new WeakMap<object,string>();
   private nextEffectId=1;
   private nextId = 1;
@@ -55,6 +66,7 @@ export class UxpHostBridge implements HostBridge {
   async getSelection(): Promise<ClipRef[]> {
     const project = await this.ppro.Project.getActiveProject();
     const sequence = await project?.getActiveSequence();
+    this.syncTimeline(project,sequence);
     const selection = await sequence?.getSelection();
     const selected = sequence && selection ? await videoSelection(sequence, await selection.getTrackItems()) : [];
     const clips: ClipRef[] = [];
@@ -69,8 +81,27 @@ export class UxpHostBridge implements HostBridge {
     return clips;
   }
 
+  async assertEditable(clip:ClipRef){
+    const item=this.resolveClip(clip);
+    if(!item)throw new EditBlocked('Selection changed. Select the clip again.');
+    await assertClipEnabled(item);
+    if(!this.ppro.ClipProjectItem?.cast||typeof item.getProjectItem!=='function')return;
+    // An adjustment layer or nested sequence has no single backing media file.
+    if(await item.isAdjustmentLayer?.())return;
+    try{
+      const media=this.ppro.ClipProjectItem.cast(await item.getProjectItem());
+      if(!media||await media.isSequence?.())return;
+      await assertOnline(media);
+    }catch(error){
+      if(error instanceof EditBlocked)throw error;
+      throw new EditBlocked('Cannot check the clip source. Refresh the selection.');
+    }
+  }
+
   async sequenceClips():Promise<ClipRef[]> {
-    const sequence=await (await this.ppro.Project.getActiveProject())?.getActiveSequence();
+    const project=await this.ppro.Project.getActiveProject();
+    const sequence=await project?.getActiveSequence();
+    this.syncTimeline(project,sequence);
     if(!sequence||!this.ppro.Constants)throw Error('Sequence access unavailable');
     const clips:ClipRef[]=[];
     const count=await sequence.getVideoTrackCount();
@@ -168,13 +199,14 @@ export class UxpHostBridge implements HostBridge {
     if(!project||typeof project.lockedAccess!=='function')throw new Error('Premiere project lock unavailable');
     this.pendingActions = [];
     this.pendingProject=project;
+    this.pendingTimeline=this.timeline;
     this.pendingLabel = label;
   }
 
   async endUndo(): Promise<void> {
     const actions = this.pendingActions ?? [];
     const label = this.pendingLabel;
-    const expected=this.pendingProject;
+    const expected=this.pendingProject,expectedTimeline=this.pendingTimeline;
     this.pendingActions = null;
     this.pendingProject=null;
     this.pendingLabel = '';
@@ -182,6 +214,9 @@ export class UxpHostBridge implements HostBridge {
     if (!actions.length) return;
     const project = await this.ppro.Project.getActiveProject();
     if(!project||!expected||!sameProject(expected,project))throw new Error('Active project changed');
+    const sequence=await project.getActiveSequence();
+    this.syncTimeline(project,sequence);
+    if(!sequence||expectedTimeline!==this.timeline)throw new EditBlocked('Active sequence changed. Select the clip again.');
     this.commitLocked(project,actions,label);
   }
 
@@ -196,19 +231,20 @@ export class UxpHostBridge implements HostBridge {
       const actions=factories.map(create=>create());
       if(actions.some(action=>!action))throw new Error('Premiere failed to create an action');
       ok=project.executeTransaction(compound=>{
-        for(const action of actions)if(!compound.addAction(action as never))throw new Error('Premiere rejected an action');
+        for(const action of actions)if(!compound.addAction(action as never))throw new EditBlocked('Premiere rejected the edit. Check track locks and inspect Effect Controls before retrying.');
       },label);
     });
-    if(!entered||!ok)throw new Error('Premiere transaction failed');
+    if(!entered||!ok)throw new EditBlocked('Premiere refused the transaction. Check track locks and inspect Effect Controls before retrying.');
   }
 
   async applyEffect(clip: ClipRef): Promise<void> {
     const item = this.resolveClip(clip);
     if (!item) throw new Error('Selected clip is no longer available');
     const chain = await item.getComponentChain();
-    const effect = await this.ppro.VideoFilterFactory.createComponent(MATCH_NAME);
-    this.pendingEffects.set(clip.clipId, effect);
     const fence=this.chainFence(chain);
+    const effect = await this.ppro.VideoFilterFactory.createComponent(MATCH_NAME);
+    if(!effect)throw new Error('Premiere could not create the native effect');
+    if(this.pendingActions)this.pendingEffects.set(clip.clipId, effect);
     await this.addAction(()=>{fence();return chain.createAppendComponentAction(effect);}, 'StateMotion: add effect');
   }
 

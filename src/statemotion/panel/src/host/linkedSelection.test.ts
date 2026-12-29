@@ -79,3 +79,39 @@ const emptyGuid=async()=>'00000000-0000-0000-0000-000000000000';
 assert.deepEqual(await videoSelection({getVideoTrack:async()=>({getMediaType:emptyGuid})},[{...audio,getMediaType:emptyGuid}]),[]);
 assert.deepEqual(await videoSelection(validTrack,[{...legacyVideo,getMediaType:audio.getMediaType}]),[]);
 assert.equal(audioReads,0);
+
+// Offline clips and disabled clips must remain visible to the user without
+// creating a native effect. A stale media probe must not expose private paths.
+let offline=false, disabled=false,refuse=false,mediaReads=0,seqId='A';
+const guarded={...item,isDisabled:async()=>disabled,getProjectItem:async()=>({
+ isSequence:async()=>false,isOffline:async()=>{mediaReads++;return offline;}
+})};
+const guardedProject={...project,guid:'P',getActiveSequence:async()=>({
+ ...await project.getActiveSequence(),guid:seqId,
+ getSelection:async()=>({getTrackItems:async()=>[guarded]})
+}),executeTransaction:(callback:any)=>refuse?false:project.executeTransaction(callback)};
+const guardedBridge=new UxpHostBridge({Project:{getActiveProject:async()=>guardedProject},
+ ClipProjectItem:{cast:(v:unknown)=>v},VideoFilterFactory:{createComponent:async()=>{created++;return effect(100);}},PointF,Color} as never);
+const guardedAdapter=new PremiereAdapter(guardedBridge);
+const apply=()=>guardedAdapter.applyPresetToSelection(BUNDLED_PRESETS[0]);
+const oldId=(await guardedBridge.getSelection())[0].clipId;
+offline=true;
+assert.match((await apply()).reasons[oldId],/Relink/);
+offline=false;disabled=true;
+assert.match((await apply()).reasons[oldId],/Enable/);
+assert.equal(created,1);
+disabled=false;refuse=true;
+assert.match((await apply()).reasons[oldId],/track locks/);
+assert.equal(components.length,0);
+assert.equal(commits,105);
+refuse=false;
+assert.equal((await apply()).applied.length,1);
+assert.equal(components.length,1);
+assert.equal(commits,106);
+assert.equal(mediaReads,5);
+seqId='B';
+const newId=(await guardedBridge.getSelection())[0].clipId;
+assert.notEqual(oldId,newId);
+await assert.rejects(guardedAdapter.writeLogical({clipId:oldId},'transform.scaleX.a',1.2));
+assert.equal(commits,106);
+console.log('PASS disabled/offline refusal, transaction refusal, retry and sequence change with reused host proxies');

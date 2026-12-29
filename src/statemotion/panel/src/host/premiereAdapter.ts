@@ -1,3 +1,4 @@
+import {EditBlocked} from './editability.ts';
 import {sameSettings} from '../domain/transfer.ts';
 import type {ParameterValues} from '../domain/presetSchema.ts';
 import { validatePreset } from '../domain/presetSchema.ts';
@@ -27,6 +28,7 @@ export interface HostBridge {
   effectInstances?(clip:ClipRef):Promise<ClipRef[]>;
   selectClips?(clips:ClipRef[]):Promise<void>;
   getSelection(): Promise<ClipRef[]>;
+  assertEditable?(clip:ClipRef):Promise<void>;
   hasStateMotionEffect(clip: ClipRef): Promise<boolean>;
   getContract(clip: ClipRef): Promise<{ schemaVersion: number; bindingRevision: number; parameterCount: number } | null>;
   enumerateParamIndex(clip: ClipRef, wireName: string): Promise<number | undefined>;
@@ -60,12 +62,18 @@ export class PremiereAdapter {
     const result=this.pending.then(run,run);this.pending=result.then(()=>{},()=>{});return result;
   }
   private async transaction(label:string,clip:ClipRef,run:()=>Promise<void>):Promise<void>{
+    await this.host.assertEditable?.(clip);
     await this.host.beginUndo(label);
-    try {await run();await this.assertSelected(clip);await this.host.endUndo();}
+    try {
+      await run();
+      await this.host.assertEditable?.(clip);
+      await this.assertSelected(clip);
+      await this.host.endUndo();
+    }
     catch(error){await this.host.cancelUndo();throw error;}
   }
   private async assertSelected(clip:ClipRef):Promise<void>{
-    if(!(await this.host.getSelection()).some(c=>c.clipId===clip.clipId))throw new Error('Selection changed. Select the clip again.');
+    if(!(await this.host.getSelection()).some(c=>c.clipId===clip.clipId))throw new EditBlocked('Selection changed. Select the clip again.');
   }
   private async assertCompatible(clip:ClipRef):Promise<void>{
     const compat=checkCompatibility(await this.host.getContract(clip));
@@ -107,8 +115,8 @@ export class PremiereAdapter {
             await this.assertCompatible(clip);
           });
           report.applied.push(clip.clipId);
-        }catch{
-          report.failed.push(clip.clipId);report.reasons[clip.clipId]='Could not add a compatible effect';
+        }catch(error){
+          report.failed.push(clip.clipId);report.reasons[clip.clipId]=error instanceof EditBlocked?error.message:'Could not add a compatible effect';
         }
       }
       return report;
@@ -140,7 +148,7 @@ export class PremiereAdapter {
             for(const [id,value] of Object.entries(values))await this.host.writeLogical(clip,id,value);
           });
           report.applied.push(clip.clipId);
-        }catch(error){report.failed.push(clip.clipId);report.reasons[clip.clipId]=error instanceof EffectUnavailable?'Cannot add StateMotion. Check the native effect in Premiere Effects or switch to Native keyframes.':error instanceof ContractIncompatible||error instanceof ContractReadOnly?'Contract incompatible':error instanceof Error&&error.message==='Selection changed'?'Selection changed':'Operation failed; no staged changes were committed';}
+        }catch(error){report.failed.push(clip.clipId);report.reasons[clip.clipId]=error instanceof EditBlocked?error.message:error instanceof EffectUnavailable?'Cannot add StateMotion. Check the native effect in Premiere Effects or switch to Native keyframes.':error instanceof ContractIncompatible||error instanceof ContractReadOnly?'Contract incompatible':error instanceof Error&&error.message==='Selection changed'?'Selection changed':'Operation failed; no staged changes were committed';}
       }
       return report;
     });
@@ -174,9 +182,9 @@ export class PremiereAdapter {
       try{
         await this.writeParameters(clip,values,expected);
         report.applied.push(clip.clipId);
-      }catch{
+      }catch(error){
         report.failed.push(clip.clipId);
-        report.reasons[clip.clipId]='Selection, settings or compatibility changed, or write failed';
+        report.reasons[clip.clipId]=error instanceof EditBlocked?error.message:'Selection, settings or compatibility changed, or write failed';
       }
     }
     return report;
@@ -228,7 +236,7 @@ export class PremiereAdapter {
       const defaults:ParameterValues={};
       for(const id of LOGICAL_IDS)if(isCreative(id))defaults[id]=canonicalDefault(id)!;
       await this.writeParameters(clip,defaults);
-    }else await this.updateStates(clip,action);report.applied.push(clip.clipId);}catch{report.failed.push(clip.clipId);report.reasons[clip.clipId]='Operation failed; retry this clip';}}
+    }else await this.updateStates(clip,action);report.applied.push(clip.clipId);}catch(error){report.failed.push(clip.clipId);report.reasons[clip.clipId]=error instanceof EditBlocked?error.message:'Operation failed; retry this clip';}}
     return report;
   }
 }

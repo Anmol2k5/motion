@@ -1,8 +1,9 @@
+import {assertClipEnabled,assertOnline} from './editability.ts';
 import {videoSelection} from './videoSelection.ts';
 // Native keyframe workflow; uses documented Premiere 26.3 UXP API types.
 // No writes during preview, no existing-key overwrite, no effect removal.
 // The release gate still requires an actual Premiere host round trip.
-import type {premierepro} from '@adobe/premierepro';
+import type {premierepro,VideoClipTrackItem} from '@adobe/premierepro';
 import type {CurveDocument} from '../domain/advancedCurve.ts';
 import {planAdjacentPair,type PairProperty,type OriginalPairKey} from '../domain/adjacentPair.ts';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
@@ -10,8 +11,7 @@ import {bakeCompatibility,planNativeBake,parseRange,sameBakeValue,MAX_BAKE_KEYS,
 type Runtime=Pick<premierepro,'Project'|'TickTime'|'PointF'|'Keyframe'|'ClipProjectItem'>;
 type Project=NonNullable<Awaited<ReturnType<Runtime['Project']['getActiveProject']>>>;
 type Sequence=NonNullable<Awaited<ReturnType<Project['getActiveSequence']>>>;
-type Selected=Awaited<ReturnType<Awaited<ReturnType<Sequence['getSelection']>>['getTrackItems']>>[number];
-type VideoItem=Extract<Selected,{getComponentChain:()=>Promise<any>}>;
+type VideoItem=VideoClipTrackItem;
 type Chain=Awaited<ReturnType<VideoItem['getComponentChain']>>;
 type Component=ReturnType<Chain['getComponentAtIndex']>;
 type Parameter=ReturnType<Component['getParam']>;
@@ -71,10 +71,12 @@ export function createNativeBakeAdapter(runtime?:Runtime){
     check(items.length>0&&items.length<=MAX_CLIPS,'Select 1–'+MAX_CLIPS+' ordinary video clips (no audio-only selections)');
     const frameTicks=await seq.getTimebase(),clips:Clip[]=[];
     for(const item of items as VideoItem[]){
+      await assertClipEnabled(item);
       check(Number(await item.getSpeed())===1&&!Number(await item.isSpeedReversed())&&!await item.isAdjustmentLayer(),'Use forward 100% speed video clips; adjustment and retimed clips are not supported');
       const media=host!.ClipProjectItem.cast(await item.getProjectItem());
       // Nested sequences expose their own time mapping, not supported here.
       check(media&&typeof media.isSequence==='function'&&!await media.isSequence(),'Nested sequences and unidentified media are not supported');
+      await assertOnline(media);
       const range={inTicks:(await item.getInPoint()).ticks,outTicks:(await item.getOutPoint()).ticks,frameTicks};
       const start=(await item.getStartTime()).ticks,end=(await item.getEndTime()).ticks;
       parseRange(range);
@@ -175,10 +177,12 @@ export function createNativeBakeAdapter(runtime?:Runtime){
     guid(p);guid(seq);
     const selected=await videoSelection(seq,await (await seq.getSelection()).getTrackItems());
     check(selected.length===1,'Select exactly one ordinary video clip');
-    const item=selected[0];
+    const item=selected[0] as VideoItem;
+    await assertClipEnabled(item);
     check(Number(await item.getSpeed())===1&&!Number(await item.isSpeedReversed())&&!await item.isAdjustmentLayer(),'Use a forward 100% speed video clip; retimed and adjustment clips are not supported');
     const media=host!.ClipProjectItem.cast(await item.getProjectItem());
     check(media&&typeof media.isSequence==='function'&&!await media.isSequence(),'Nested sequences and unidentified media are not supported');
+    await assertOnline(media);
     const range={inTicks:(await item.getInPoint()).ticks,outTicks:(await item.getOutPoint()).ticks,frameTicks:await seq.getTimebase()};
     const start=(await item.getStartTime()).ticks,end=(await item.getEndTime()).ticks;
     parseRange(range);
@@ -333,6 +337,8 @@ export function createNativeBakeAdapter(runtime?:Runtime){
         const items=await videoSelection(seq,await (await seq.getSelection()).getTrackItems());
         check(items.length===chosen.clips.length&&chosen.clips.every(c=>items.includes(c.item)),'Select the original baked clips');
         for(const c of chosen.clips){
+          await assertClipEnabled(c.item);
+          await assertOnline(host!.ClipProjectItem.cast(await c.item.getProjectItem()));
           check((await c.item.getInPoint()).ticks===c.range.inTicks&&(await c.item.getOutPoint()).ticks===c.range.outTicks&&(await c.item.getStartTime()).ticks===c.start&&(await c.item.getEndTime()).ticks===c.end,'Clip range changed');
           const chain=await c.item.getComponentChain();
           check(chain.getComponentCount()===c.components.length&&c.components.every((component,i)=>chain.getComponentAtIndex(i)===component),'Effect chain changed');
