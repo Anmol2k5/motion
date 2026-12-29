@@ -22,3 +22,4 @@ const c=await build();let fail=true;c.fs.beforeWrite=async(path)=>{if(fail&&path
 await assert.rejects(()=>c.repo.restoreLibraryBackup(archive));
 assert.equal((await c.repo.list()).length,105);assert.deepEqual(c.repo.getLibrary(),{favoritePresetIds:[],collectionIds:[],collections:{},recentlyUsed:[]});
 console.log('PASS additive portable backup, remapped user IDs and collections, immutable originals and rollback');
+await assert.rejects(a.repo.import(' '.repeat(4*1024*1024+1)),/safety limit/);

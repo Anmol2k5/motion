@@ -11,3 +11,14 @@ const {document}=installDom();const originalCreate=document.createElement;let na
 document.createElement=(tag:string)=>{const node=originalCreate(tag);if(tag==='dialog')(node as any).uxpShowModal=()=>{nativeModal=true;return new Promise(()=>{});};return node;};
 const answer=interaction.prompt('Name','Original');assert.equal(nativeModal,true,'use documented UXP modal method');
 const dialog=document.body.querySelector('dialog')!;const input=dialog.querySelector('input')!;input.value='New name';await dialog.querySelectorAll('button')[1].click();assert.equal(await answer,'New name');
+let reads=0;
+const oversized=new UxpUserInteraction({getFileForOpening:async()=>[{
+ getMetadata:async()=>({size:20*1024*1024}),read:async()=>{reads++;return '{}';}
+}]});
+await assert.rejects(oversized.importPreset(),/safety limit/);
+await assert.rejects(oversized.importLibraryBackup(),/safety limit/);
+assert.equal(reads,0);
+const changed=new UxpUserInteraction({getFileForOpening:async()=>({
+ getMetadata:async()=>({size:1}),read:async()=>' '.repeat(4*1024*1024+1)
+})});
+await assert.rejects(changed.importPreset(),/safety limit/);

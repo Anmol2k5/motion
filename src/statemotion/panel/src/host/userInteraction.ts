@@ -1,3 +1,12 @@
+import {checkedText,portableTextLimit} from '../domain/portableText.ts';
+
+async function readSelected(file:any,label:string):Promise<string|null>{
+ if(!file)return null;
+ const size=(await file.getMetadata?.())?.size;
+ if(size!==undefined&&(!Number.isSafeInteger(size)||size<0||size>3*portableTextLimit+3))
+   throw Error(label+' exceeds safety limit or has invalid metadata');
+ return checkedText(await file.read(),label);
+}
 import { el } from '../ui/components.ts';
 export interface UserInteraction {
  prompt(message:string,initial?:string):Promise<string|null>;
@@ -16,7 +25,7 @@ export class UxpUserInteraction implements UserInteraction {
  async importPreset():Promise<string|null>{
    const selected=await this.fs().getFileForOpening({types:['stmpreset'],allowMultiple:false});
    const file=Array.isArray(selected)?selected[0]:selected;
-   return file?await file.read():null;
+   return readSelected(file,'Preset');
  }
  async exportPreset(filename:string,text:string):Promise<boolean>{
    const file=await this.fs().getFileForSaving(filename,{types:['stmpreset']});
@@ -25,7 +34,7 @@ export class UxpUserInteraction implements UserInteraction {
  async importLibraryBackup():Promise<string|null>{
    const selected=await this.fs().getFileForOpening({types:['json'],allowMultiple:false});
    const file=Array.isArray(selected)?selected[0]:selected;
-   return file?await file.read():null;
+   return readSelected(file,'Library backup');
  }
  async exportLibraryBackup(text:string):Promise<boolean>{
    const file=await this.fs().getFileForSaving('StateMotion-Library.json',{types:['json']});

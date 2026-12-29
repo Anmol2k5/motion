@@ -1,3 +1,4 @@
+import {checkedText} from './portableText.ts';
 import {cloneJson} from './jsonData.ts';
 import { newId, assertSafeId } from './ids.ts';
 import { isRecord } from './parameterValues.ts';
@@ -216,7 +217,7 @@ export class PresetRepository {
   }
 
   private async doImport(text: string): Promise<StateMotionPreset> {
-    const preset = migratePreset(JSON.parse(text));
+    const preset = migratePreset(JSON.parse(checkedText(text,'Preset')));
     const res = validatePreset(preset);
     if (!res.ok) throw new Error('invalid imported preset: ' + res.errors.join('; '));
     // Force a fresh user id so imports never collide with bundled ids.
@@ -232,7 +233,9 @@ export class PresetRepository {
   async exportLibraryBackup():Promise<string>{
     return this.mutate(async()=>{
       const user=(await this.list()).filter(p=>!this.isBundled(p.presetId));
-      return JSON.stringify({format:'statemotion-library-backup',version:1,presets:user,library:this.getLibrary()},null,2);
+      const library=this.getLibrary();
+      if(user.length>500||library.collectionIds.length>500)throw Error('Library exceeds restore limit of 500 presets or collections');
+      return checkedText(JSON.stringify({format:'statemotion-library-backup',version:1,presets:user,library},null,2),'Library backup');
     });
   }
 
@@ -242,7 +245,7 @@ export class PresetRepository {
   // and metadata if a later write fails.
   async restoreLibraryBackup(text:string):Promise<{presets:number;collections:number}>{
     return this.mutate(async()=>{
-      if(text.length>4*1024*1024)throw Error('Library backup exceeds safety limit');
+      checkedText(text,'Library backup');
       const raw:unknown=JSON.parse(text);
       if(!isRecord(raw)||raw.format!=='statemotion-library-backup'||raw.version!==1||
          !Array.isArray(raw.presets)||raw.presets.length>500||!validLibrary(raw.library)||
@@ -296,6 +299,6 @@ export class PresetRepository {
   async export(id: string): Promise<string> {
     const preset = await this.get(id);
     if (!preset) throw new Error('unknown preset: ' + id);
-    return serializePreset(preset);
+    return checkedText(serializePreset(preset),'Preset');
   }
 }

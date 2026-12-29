@@ -6,9 +6,9 @@ Do not ship this checklist as a substitute for required license/NOTICE text. The
 |---|---|---|
 | Adobe Premiere/After Effects SDK | External native SDK/header/build tool | Verify SDK terms for generated native plugin distribution, not SDK redistribution. Preserve source copyright/proprietary notices where applicable. |
 | `@adobe/premierepro` | Locked panel TypeScript declarations; package lock currently records Apache-2.0 | Verify the actual bundled module inventory; typically types-only. Include applicable notices if implementation material is bundled. |
-| `typescript` | Development compiler | MIT per locked package; no compiler binary in customer package. |
+| `typescript` | Development compiler | Apache-2.0 per locked package, no compiler binary in customer package. |
 | `esbuild` and platform binary | Development build process | MIT per locked package; no build tool binary in customer package. Inspect emitted bundle and licenses. |
-| `@total-typescript/shoehorn` | Development/test type tooling | Check shipped package license and lock; no dev dependency shipped blindly. |
+| `@total-typescript/shoehorn` | Development/test type tooling | MIT per locked package, no dev dependency shipped blindly. |
 | OpenSSL crypto library | Commercial native license verification/activation | Determine exact OpenSSL version and link mode from frozen native compiler inputs; retain supplied OpenSSL license(s), NOTICE and exact attributions required by that version. Verify any optional/transitive crypto dependencies. Do not ship private keys or original source SDK paths. |
 | Microsoft VC++ x64 runtime | System prerequisite when linked using `/MD` | Direct customers to official supported Redistributable; do not bundle arbitrary DLLs or copy runtime DLLs from a development machine. |
 | GPU vendor driver/library | Vendor-provided system dependency (if actually used) | Validate API and vendor licenses/driver minimums; no proprietary driver package redistributed here. |
