@@ -199,7 +199,15 @@ try {
   });
   assert.deepEqual(rows.map(r=>r.presetId).sort(),BUNDLED_PRESETS.map(p=>p.presetId).sort());
   assert.ok(rows.every(r=>Number.isInteger(r.frames)&&r.frames>0&&r.visibleFrames>0));
-  const contact=pngFromPpm(readFileSync(ppmPath));
+  const ppm=readFileSync(ppmPath);
+  const contact=pngFromPpm(ppm);
+  if(process.argv.includes('--compare-rgb')){
+    const expected=JSON.parse(readFileSync(path.join(root,'tools/quality/linux-rgb.json'),'utf8'));
+    const stride=contact.width*3, rgb=ppm.subarray(-stride*contact.height);
+    const actual=Object.fromEntries(rows.map(({presetId},i)=>[presetId,
+      createHash('sha256').update(rgb.subarray(i*38*stride,(i*38+36)*stride)).digest('hex')]));
+    assert.deepEqual(actual,expected,'Synthetic contact strips changed. Inspect affected preset IDs before updating the reference.');
+  }
   assert.equal(contact.width,328);assert.equal(contact.height,rows.length*38-2);
   const report={scope:'SDK-free actual production C++ CPU renderer and TS/native progress parity; synthetic source frames, not Premiere/AME host validation',
     schemaVersion:SCHEMA_VERSION,bindingRevision:BINDING_REVISION,parameterCount:PARAMETER_COUNT,

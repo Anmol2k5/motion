@@ -1,0 +1,79 @@
+name: StateMotion verification
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      desktop:
+        type: choice
+        options: [skip, build, probe]
+        default: skip
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CHROMIUM: google-chrome
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libssl-dev
+      - run: npm ci --prefix src/statemotion/panel
+      - run: npm audit --prefix src/statemotion/panel --audit-level=high
+      - run: npm audit --prefix tools/distribution/ccx --audit-level=high
+      - run: node tools/verify-development.mjs --soft-exit-video --compare-rgb
+      - run: bash tools/check-render-safety.sh
+      - run: node tools/browser-smoke.mjs --layout-matrix
+      - run: node tools/ui-parity-one-tap-browser.mjs
+      - run: node licensing/scripts/test-pages-browser.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-only-${{ github.sha }}
+          path: |
+            build/quality/preset-*
+            build/quality/soft-exit/verification.json
+            build/browser-smoke/layout-matrix.json
+          retention-days: 7
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python tools/distribution/windows_build.py --panel-only
+      - run: python tools/distribution/windows_build.py --panel-only --qa-2602
+      - run: ./tools/distribution/test_installer.ps1
+      - shell: powershell
+        run: ./tools/distribution/test_installer.ps1
+  adobe:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.SM_AUTHORIZED_LAB == 'true' && inputs.desktop != 'skip'
+    needs: [portable, windows]
+    environment: isolated-adobe-lab
+    runs-on: [self-hosted, Windows, X64, statemotion-lab]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: inputs.desktop == 'build'
+        run: python tools/distribution/windows_build.py
+      # Dedicated interactive lab only. Operator installs a verified candidate
+      # outside the checkout, uses a scratch project and exits Premiere.
+      - if: inputs.desktop == 'probe'
+        shell: pwsh
+        run: |
+          python tools/distribution/premiere_probe.py "$env:SM_PREMIERE" --backend "$env:SM_BACKEND" --release "$env:SM_RELEASE" --manifest-sha256 "$env:SM_MANIFEST_SHA256" --report "$env:RUNNER_TEMP/probe-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $receipt = Get-Content -Raw "$env:RUNNER_TEMP/probe-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json" | ConvertFrom-Json
+          if ($receipt.commit -ne $env:GITHUB_SHA) { throw 'Wrong lab candidate' }

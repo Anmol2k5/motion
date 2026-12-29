@@ -23,13 +23,19 @@ export function verifyDevelopment(){
  const native=['src/statemotion/renderer','src/statemotion/progress','src/statemotion/adobe'].flatMap(suites);
  native.push('qa/native-world-regression.cpp');
  if(!native.length)throw Error('No native test suites discovered');
+ const common=['-std=c++17','-O2','-I','src/statemotion/renderer','-I','src/statemotion/progress','-I','src/statemotion/adobe','-I','shared/generated','-pthread'];
+ const objects=['renderer/transform_render','progress/progress_engine','progress/easing'].map(unit=>{
+  const obj=path.join(bin,path.basename(unit)+'.o');
+  check('compile-'+path.basename(unit),process.env.CXX||'g++',[...common,'-c','src/statemotion/'+unit+'.cpp','-o',obj]);
+  return obj;
+ });
  for(const source of native){
   const name=path.basename(source,'.cpp'),binary=path.join(bin,name+(process.platform==='win32'?'.exe':''));
   const linkerArgs=process.platform==='linux'?['-pthread','-ldl']:['-pthread'];
-  check('build-'+name,process.env.CXX||'g++',['-std=c++17','-O2','-I','src/statemotion/renderer','-I','src/statemotion/progress','-I','src/statemotion/adobe','-I','shared/generated',source,'src/statemotion/renderer/transform_render.cpp','src/statemotion/progress/progress_engine.cpp','src/statemotion/progress/easing.cpp','-o',binary,...linkerArgs]);
+  check('build-'+name,process.env.CXX||'g++',[...common,source,...objects,'-o',binary,...linkerArgs]);
   check(name,binary,[]);
  }
- check('exhaustive-bundled-preset-quality',process.execPath,['--experimental-transform-types','tools/quality/verify-presets.ts']);
+ check('exhaustive-bundled-preset-quality',process.execPath,['--experimental-transform-types','tools/quality/verify-presets.ts',...process.argv.slice(2).filter(x=>['--soft-exit-video','--compare-rgb'].includes(x))]);
  const panel=path.join(root,'src/statemotion/panel');
  // Invoke the same package-script entrypoints through Node directly. Windows
  // cannot reliably execute .cmd wrappers with shell:false; never interpolate
