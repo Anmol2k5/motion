@@ -305,6 +305,7 @@ export class InspectorView {
         return write({[id]:number/factor},restore);
       };
       if(slider){
+        wrap.classList.add('sm-shape-row');
         slider.addEventListener('input',()=>{input.value=slider.value;});
         slider.addEventListener('change',()=>{input.value=slider.value;return commit();});
         wrap.append(slider);

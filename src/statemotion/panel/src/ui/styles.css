@@ -453,6 +453,10 @@ small { color: var(--sm-text-dim); font-size: 11px; }
 }
 .sm-curve-heading, .sm-curve-caption { width: 100%; padding: 0 7px; font-size: 11px; color: var(--sm-text-dim); }
 .sm-curve-heading { color: var(--sm-text); font-weight: 600; }
+.sm-shape-row { flex-wrap: nowrap; }
+.sm-shape-row .sm-control-label { min-width: 0; flex-basis: 80px; }
+.sm-shape-row .sm-input { width: 64px; }
+.sm-shape-row .sm-shape { min-width: 36px; }
 .sm-shape { flex: 1 1 65px; width: 65px; min-width: 58px; max-width: 180px; }
 .sm-curve-svg { display: block; max-width: 100%; }
 .sm-curve-grid { stroke: var(--sm-border); }

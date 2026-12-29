@@ -17,6 +17,13 @@ function installSyntheticHost(bindings){
  class Folder{constructor(name=''){this.name=name;this.entries=new Map()}async getEntry(name){if(!this.entries.has(name))throw Error('missing');return this.entries.get(name)}async createFolder(name){const child=new Folder(name);this.entries.set(name,child);return child}async createFile(name){const parent=this,file={name,text:'',async read(){return this.text},async write(text){this.text=text},async delete(){parent.entries.delete(name)}};this.entries.set(name,file);return file}async getEntries(){return [...this.entries.values()]}}
  class PointF{constructor(x,y){this.x=x;this.y=y}}
  class Color{constructor(red,green,blue,alpha=1){Object.assign(this,{red,green,blue,alpha})}}
+ const observer=new MutationObserver(()=>{
+  if(document.querySelectorAll('.sm-card').length===105){
+   window.firstLibraryMs=performance.now();
+   observer.disconnect();
+  }
+ });
+ observer.observe(document.getElementById('app'),{childList:true,subtree:true});
  const data=new Folder(),stats={commits:0,creates:0,audioReads:0};
  let locked=false;
  function makeEffect(){const values=bindings.map(b=>b.nativeType==='POPUP'?b.defaultVal+1:b.nativeType==='POINT'?new PointF(50,50):b.nativeType==='ANGLE'?b.defaultVal*180/Math.PI:b.nativeType==='COLOR'?new Color(1,1,1):b.defaultVal);
@@ -81,13 +88,15 @@ try {
   await until(()=>card('Soft Exit')&&document.querySelectorAll('.sm-card').length<105);
   document.querySelector('[aria-label="Clear filters and search"]').click();
   await until(()=>document.querySelectorAll('.sm-card').length===105);
+  const searchStart=performance.now();
   search.value='disappear';search.dispatchEvent(new Event('input',{bubbles:true}));
   await until(()=>card('Soft Exit')&&document.querySelectorAll('.sm-card').length<105);
+  const searchMs=performance.now()-searchStart;
   check(!card('Quiet Fade'),'Disappearance search includes fade-in');
   check(qa.stats.commits===0,'Search wrote host');
   const preview=card('Soft Exit').querySelector('.sm-preview');check(preview,'Missing card preview');preview.click();
   await wait(100);check(qa.stats.commits===0&&qa.stats.creates===0,'Preview wrote host');
-  return {name:'105 original presets; Disappear search finds Soft Exit, excludes Quiet Fade; preview does not apply',pass:true,matchingCards:document.querySelectorAll('.sm-card').length};
+  return {name:'105 original presets; Disappear search finds Soft Exit, excludes Quiet Fade; preview does not apply',pass:true,firstLibraryMs:window.firstLibraryMs,searchMs,matchingCards:document.querySelectorAll('.sm-card').length};
  `));
  await shot('disappear-search-360.png');
  evidence.checks.push(await evaluate(`
@@ -136,6 +145,21 @@ try {
   return {name:'Independent A/B thumbnails and endpoint previews; zero-opacity editable guides; toggle safe; schematic labelled; no host write',pass:true};
  `));
  await shot('state-b-edit-660.png');
+ for(const scale of [1,1.25,1.5,2]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:820,deviceScaleFactor:scale,mobile:false},sessionId);
+  evidence.checks.push(await evaluate(`
+   document.querySelector('[data-canvas-tool="rotate"]').click();
+   await wait(60);
+   check(devicePixelRatio===${scale},'Unexpected pixel ratio');
+   check(document.querySelector('#app').scrollWidth<=innerWidth+1,'Inspector overflow');
+   const grip=document.querySelector('.sm-grip'),rect=grip.getBoundingClientRect();
+   check(getComputedStyle(grip).visibility==='visible'&&rect.width>0&&rect.height>0&&rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight,'Missing rotation handle');
+   check(qa.stats.commits===2,'Changing tool wrote to host');
+   return {name:'Inspector rotation handle at '+devicePixelRatio+'x',pass:true};
+  `));
+  await shot('rotation-660-'+Math.round(scale*100)+'.png');
+ }
+ await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:820,deviceScaleFactor:1,mobile:false},sessionId);
  // Read the locked source presets independently; evaluate each card in actual browser DOM.
  const presetDir=path.join(panel,'presets/bundled');
  const originals=readdirSync(presetDir).filter(n=>n.endsWith('.stmpreset')).map(n=>JSON.parse(readFileSync(path.join(presetDir,n),'utf8')));
@@ -148,19 +172,22 @@ try {
   await until(()=>document.querySelectorAll('.sm-card').length===105);
   check(expected.length===105,'Original source preset count changed');
   check(new Set([...document.querySelectorAll('.sm-card')].map(c=>c.getAttribute('aria-label'))).size===105,'Original card names duplicated');
-  const start={...qa.stats},names=[];
+  const start={...qa.stats},names=[],times=[];
   for(const preset of expected){
    const current=card(preset.name);check(current,'Missing original card '+preset.name);
    qa.freshLinked();
-   const before={...qa.stats};current.click();
+   const before={...qa.stats},clickStart=performance.now();current.click();
    await until(()=>qa.stats.commits===before.commits+1&&!document.querySelector('[aria-label="Search presets"]').disabled&&document.body.textContent.includes('1 applied, 0 failed, 0 skipped'));
+   times.push(performance.now()-clickStart);
    check(qa.stats.creates===before.creates+1&&qa.video.components.length===1,'Not exactly one effect and transaction for '+preset.name);
    check(qa.stats.audioReads===0,'Audio chain inspected for '+preset.name);
    for(const [id,value] of Object.entries(preset.values))check(Math.abs(qa.nativeValue(id)-value)<1e-8,preset.name+' '+id+' native state mismatch');
    names.push(preset.name);
   }
   check(qa.stats.commits-start.commits===105&&qa.stats.creates-start.creates===105,'Expected 105 one-click operations');
-  return {name:'All 105 preset cards clicked in actual Chromium DOM on fresh synthetic linked clips; one effect/transaction, verified A/B scale and opacity, no audio inspection',pass:true,count:names.length,commits:qa.stats.commits-start.commits,creates:qa.stats.creates-start.creates,audioReads:qa.stats.audioReads,names};
+  times.sort((a,b)=>a-b);
+  const clickToReceiptMs={p50:times[Math.ceil(times.length*.5)-1],p95:times[Math.ceil(times.length*.95)-1],max:times[times.length-1]};
+  return {clickToReceiptMs,name:'All 105 preset cards clicked in actual Chromium DOM on fresh synthetic linked clips; one effect/transaction, verified A/B scale and opacity, no audio inspection',pass:true,count:names.length,commits:qa.stats.commits-start.commits,creates:qa.stats.creates-start.creates,audioReads:qa.stats.audioReads,names};
  `));
  await cmd('Target.closeTarget',{targetId});
  evidence.passed=true;
