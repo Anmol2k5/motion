@@ -9,10 +9,10 @@ machines or remove the previous managed test build first. Install the
 generated development setup normally. Confirm Creative Cloud shows the
 correct panel and Premiere can load the effect. Do not use customer projects.
 
-Close Premiere. From the source checkout run this with the actual installed path.
+Close Premiere. Set $Run to the build directory and $Digest to the exact manifest digest printed by the builder. Use the installed path and a fresh report name per run. Add --extra-root for custom Adobe plugin locations. The checker rejects duplicate AEXs and validates the running PID. It never replaces files. Keep Premiere open until the module verification appears.
 
 ```powershell
-python tools/distribution/premiere_probe.py "C:\Program Files\Adobe\Adobe Premiere Pro 2026\Adobe Premiere Pro.exe" --backend cpu
+python tools/distribution/premiere_probe.py "C:\Program Files\Adobe\Adobe Premiere Pro 2026\Adobe Premiere Pro.exe" --backend cpu --release "$Run/release" --manifest-sha256 $Digest --report "$Run/cpu-session.json"
 ```
 
 Use a colorful 1080p clip with linked audio. Apply Gentle Push once. Confirm one

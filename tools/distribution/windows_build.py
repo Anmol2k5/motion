@@ -106,6 +106,7 @@ def build_windows(out, panel, sdk, *, qa=False):
     target = out/'setup/StateMotion-Setup.exe'
     if release.sha(target.read_bytes()) != info['sha256']:
         raise ValueError('Final setup checksum mismatch')
+    print('Release manifest SHA-256 for the Premiere probe:',digest)
     print('Internal Windows test build only. Preserve the whole build directory for QA.')
     print(target, info['sha256'])
     return target

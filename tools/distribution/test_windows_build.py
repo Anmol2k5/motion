@@ -69,3 +69,20 @@ class PremiereDiagnostics(unittest.TestCase):
                     [line.replace('nonzeroRGB=3','nonzeroRGB=0') for line in lines]):
             with self.assertRaises(ValueError):
                 inspect_frames(bad,'cuda')
+
+    def test_installed_and_running_module_provenance(self):
+        from premiere_probe import find_installation,check_module
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve()
+            digest=release.sha(b'candidate')
+            binary=root/'StateMotion.aex'
+            binary.write_bytes(b'candidate')
+            self.assertEqual(find_installation([root],digest),binary)
+            loaded=dict(path=str(binary),sha256=digest.upper(),premiereVersion='26.3')
+            self.assertEqual(check_module([loaded],binary,digest),loaded)
+            duplicate=root/'Plug-ins'/'StateMotion.aex'
+            duplicate.parent.mkdir()
+            duplicate.write_bytes(b'candidate')
+            with self.assertRaises(ValueError):find_installation([root],digest)
+            for modules in ([],[loaded,loaded],[dict(loaded,path=str(duplicate))],[dict(loaded,sha256='0'*64)]):
+                with self.assertRaises(ValueError):check_module(modules,binary,digest)
