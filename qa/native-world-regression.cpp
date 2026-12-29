@@ -76,6 +76,56 @@ public:
 
 void require(bool ok, const char* msg) { if (!ok) throw std::runtime_error(msg); }
 
+// Compare the entire allocation against an independent snapshot. The two
+// views overlap, use different padding, and can traverse rows in either order.
+int exerciseIdentity() {
+    using namespace statemotion;
+    using namespace statemotion::world;
+    std::mt19937 rng(0x1de17);
+    constexpr int w=13, h=7;
+    RendererTransformState t;
+    t.positionX=t.anchorX=w/2.0;
+    t.positionY=t.anchorY=h/2.0;
+    std::vector<CpuRenderPlan> plans(3,plan(t,w,h));
+    int count=0;
+    for (auto depth : {WorldDepth::Eight, WorldDepth::Sixteen, WorldDepth::Float})
+    for (auto order : {ChannelOrder::ARGB, ChannelOrder::BGRA})
+    for (auto alpha : {AlphaEncoding::Premultiplied, AlphaEncoding::Straight})
+    for (int flags=0; flags<16; ++flags)
+    for (int shift : {-1,0,1}) {
+        const bool sn=flags&1, dn=flags&2;
+        const WorldLayout src{depth,order,alpha,bool(flags&4)};
+        const WorldLayout dst{depth,order,alpha,bool(flags&8)};
+        const size_t row=w*bytesPerPixel(depth), sp=row+3, dp=row+5;
+        const size_t so=shift<0?row-1:0, d=shift>0?row-1:0;
+        const size_t size=std::max(so+(h-1)*sp,d+(h-1)*dp)+row;
+        GuardedWorld allocation(size);
+        auto* base=allocation.data();
+        for(size_t i=0;i<size;++i)base[i]=static_cast<unsigned char>(rng());
+        const std::vector<unsigned char> before(base,base+size);
+        auto expected=before;
+        for(int y=0;y<h;++y){
+            const auto sy=(sn!=src.bottomUp)?h-1-y:y;
+            const auto dy=(dn!=dst.bottomUp)?h-1-y:y;
+            std::memcpy(expected.data()+d+dy*dp,before.data()+so+sy*sp,row);
+        }
+        bool verified=true;
+        const auto copy=[&](){
+            return copyIdentityWorld(plans,
+                base+so+(sn?h-1:0)*sp,w,h,(sn?-1:1)*std::ptrdiff_t(sp),src,
+                base+d+(dn?h-1:0)*dp,w,h,(dn?-1:1)*std::ptrdiff_t(dp),dst,&verified);
+        };
+        plans[1].opacity=std::nextafter(1.0,0.0);
+        require(!copy()&&!verified,"non-neutral temporal sample accepted");
+        require(std::equal(before.begin(),before.end(),base),"rejected identity modified bytes");
+        plans[1].opacity=1.0;
+        require(copy()&&verified,"neutral temporal samples rejected");
+        require(std::equal(expected.begin(),expected.end(),base),"overlap or padding corrupted");
+        ++count;
+    }
+    return count;
+}
+
 // Encode expected ARGB independently of the production adapter, with all
 // channels premultiplied. The production adapter must support byte-addressed
 // data, including valid odd row strides for 16-bit and float components.
@@ -176,6 +226,7 @@ int main() {
     std::mt19937 rng(0x51a7e);
     int cases=0;
     try {
+        std::printf("PASS %d overlapping signed-stride identity cases\n", exerciseIdentity());
         for (auto depth:{WorldDepth::Eight, WorldDepth::Sixteen, WorldDepth::Float}) {
             const size_t align = depth == WorldDepth::Eight ? 1 : depth == WorldDepth::Sixteen ? 2 : 4;
             // Include 1x1, narrow, wide, odd dimensions, no padding, different

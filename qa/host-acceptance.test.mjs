@@ -43,6 +43,9 @@ try {
   await corrupt(r=>r.candidate.contract.parameterCount=70,/different candidate/);
   await corrupt(r=>delete r.hardware['windows-amd'],/missing/);
   await corrupt(r=>delete r.hardware['windows-cpu'].observations.world8,/missing/);
+  await corrupt(r=>r.hardware['windows-cpu'].observations.world8.status=['PASS'],/invalid status/);
+  await corrupt(r=>r.hardware['windows-cpu'].observations.stress.metrics.peakRamMiB=37,/peak RAM/);
+  await corrupt(r=>r.hardware['windows-cpu'].observations.stress.metrics.baselineRamMiB=60,/peak RAM/);
   await corrupt(r=>r.hardware['windows-cpu'].observations.world8.artifacts=[],/missing render artifact/);
   await corrupt(r=>r.hardware['windows-cpu'].observations.world8.artifacts[0].sha256='0'.repeat(64),/hash mismatch/);
   await corrupt(r=>r.hardware['windows-cpu'].observations.world8.artifacts[0].file='../outside.log',/safe relative path/);
@@ -59,6 +62,9 @@ try {
   await assert.rejects(candidateFromFiles(source,{...contract,bindingRevision:5}),/contract does not match/);
   writeFileSync(nativeEvidence,JSON.stringify({...e,licenseProfile:'development'}));await assert.rejects(candidateFromFiles(source,contract),/commercial/);writeFileSync(nativeEvidence,JSON.stringify(e));
   writeFileSync(nativeEvidence,JSON.stringify({...e,source:{...e.source,dirty:true}}));await assert.rejects(candidateFromFiles(source,contract),/clean source/);writeFileSync(nativeEvidence,JSON.stringify(e));
+  writeFileSync(nativeEvidence,JSON.stringify({...e,source:{...e.source,commit:[e.source.commit]}}));
+  await assert.rejects(candidateFromFiles(source,contract),/clean source/);
+  writeFileSync(nativeEvidence,JSON.stringify(e));
   const args=['--native-evidence',nativeEvidence,'--native-binary',nativeBinary,'--panel-archive',panelArchive,'--contract',contractPath,'--report',reportPath];
   const invoke=action=>spawnSync(process.execPath,[path.join(import.meta.dirname,'host-acceptance.mjs'),action,...args],{encoding:'utf8'});
   assert.equal(invoke('init').status,0);

@@ -47,7 +47,7 @@ function validateNativeBuild(e){
   assert(e.licenseProfile==='commercial','Commercial host acceptance requires native --commercial build evidence');
   sha(e.licensing?.publicKeyPinSha256,'Release public-key pin');
   sha(e.licensing?.cryptoLibSha256,'Release crypto library');
-  assert(e.source?.dirty===false&&commitPattern.test(e.source.commit),'Release candidate requires exact clean source commit');
+  assert(e.source?.dirty===false&&typeof e.source.commit==='string'&&commitPattern.test(e.source.commit),'Release candidate requires exact clean source commit');
   assert(e.contract?.schemaVersion===1&&Number.isInteger(e.contract.bindingRevision)&&e.contract.bindingRevision>0&&Number.isInteger(e.contract.parameterCount)&&e.contract.parameterCount>0,'Invalid native parameter contract');
   sha(e.binary?.sha256,'Native binary');
   assert(Number.isSafeInteger(e.binary?.bytes)&&e.binary.bytes>0,'Invalid native binary size');
@@ -103,7 +103,7 @@ export async function assessReport(report,candidate,evidenceRoot){
       assert(h.installedNativeSha256===candidate.nativeSha256&&h.installedPanelArchiveSha256===candidate.panelSha256,id+' installed candidate hash mismatch');
     }
     for(const key of checkKeys){
-      const o=h.observations[key];assert(isObject(o)&&Object.hasOwn(counts,o.status),`${id}/${key}: invalid status`);
+      const o=h.observations[key];assert(isObject(o)&&typeof o.status==='string'&&Object.hasOwn(counts,o.status),`${id}/${key}: invalid status`);
       counts[o.status]++;assert(Array.isArray(o.artifacts),`${id}/${key}: artifacts must be an array`);
       if(o.status!=='NOT_TESTED')requiredString(o.observed,`${id}/${key}: actual behavior`);
       const kinds=[];for(const a of o.artifacts)kinds.push(await checkArtifact(a,folder));
@@ -111,6 +111,7 @@ export async function assessReport(report,candidate,evidenceRoot){
       if(o.status==='PASS'&&checks[key][1]==='benchmark'){
         const m=o.metrics;
         assert(isObject(m)&&Number.isSafeInteger(m.frames)&&m.frames>0&&Number.isFinite(m.elapsedSeconds)&&m.elapsedSeconds>0&&Number.isFinite(m.peakRamMiB)&&m.peakRamMiB>=0&&Number.isFinite(m.baselineRamMiB)&&m.baselineRamMiB>=0&&Number.isFinite(m.finalRamMiB)&&m.finalRamMiB>=0,`${id}/${key}: measured frames, elapsed time and RAM samples required`);
+        assert(m.peakRamMiB>=Math.max(m.baselineRamMiB,m.finalRamMiB),`${id}/${key}: peak RAM below recorded samples`);
         if(id!=='windows-cpu')assert(Number.isFinite(m.peakGpuMiB)&&m.peakGpuMiB>=0,`${id}/${key}: observed GPU memory required`);
         const dims={'resolution-1080p':[1920,1080],'resolution-4k':[3840,2160],'resolution-8k':[7680,4320]}[key];
         if(dims)assert(m.width===dims[0]&&m.height===dims[1],`${id}/${key}: wrong benchmark dimensions`);
