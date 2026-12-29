@@ -15,6 +15,7 @@ def cuda_source():
         ('__global ',''), ('__kernel void','SM_KERNEL void'),
         ('inline double4','SM_DEVICE double4'), ('(double4)(', 'V4('),
         ('(double3)(0.0,0.0,INFINITY)', 'V3{0.0,0.0,SM_INFINITY}'),
+        ('(double3)(sx,sy,0.0)', 'V3{sx,sy,0.0}'),
         ('(double3)(sx,sy,distance)', 'V3{sx,sy,distance}'),
         ('color.xyz*alpha','color.x*alpha,color.y*alpha,color.z*alpha'),
         ('double4','V4'), ('double3','V3'),

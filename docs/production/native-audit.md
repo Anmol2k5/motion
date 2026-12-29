@@ -53,3 +53,9 @@ The Windows compiler, installed SDK, signed production license, Adobe host, hard
 - [Premiere channel ordering and render pipeline conversion](https://ppro-plugins.docsforadobe.dev/universals/pixel-formats-and-color-spaces/)
 - [Premiere GPU integration requirements](https://ppro-plugins.docsforadobe.dev/gpu-effects-transitions/gpu-effects-transitions/)
 - [AE interrupt callbacks](https://ae-plugins.docsforadobe.dev/effect-details/interaction-callback-functions/)
+
+## Opaque foreground optimization
+
+CPU and shared OpenCL/CUDA compositing elide hidden background contributions at exactly 1.0 alpha. Near-opaque samples still use the original pipeline. The identity shader reads one pixel directly. Unmasked transforms without strokes bypass the rounded-distance calculation. The maximum software shadow kernel is 11 by 11, so the opaque branch avoids up to 121 transformed alpha lookups per output sample. This is an operation count, not a hardware timing measurement.
+
+The effect renderer test counts reads with plain and styled shadows. The device test checks an opaque field with a translucent hole across two shutter samples. Regenerate the embedded shader using tools/cuda_kernel.py with NVRTC and run the device tests separately on real adapters. CPU OpenCL and CUDA arithmetic emulation cannot certify hardware playback.

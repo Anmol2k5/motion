@@ -12,6 +12,15 @@ std::vector<Pixel> image(RendererTransformState t,Sampler sampler=white,int w=16
 }
 bool equal(const std::vector<Pixel>& a,const std::vector<Pixel>& b){for(size_t i=0;i<a.size();++i)if(a[i].r!=b[i].r||a[i].g!=b[i].g||a[i].b!=b[i].b||a[i].a!=b[i].a)return false;return true;}
 int main(){
+ int reads=0;
+ auto count=[](void* ctx,int,int){++*static_cast<int*>(ctx);return Pixel{1,1,1,1};};
+ for(bool styled:{false,true}){
+   RendererTransformState opaque;opaque.shadowOpacity=.75;opaque.shadowSoftness=5;
+   opaque.strokeEnabled=styled;opaque.strokeWidth=2;opaque.glowEnabled=styled;opaque.glowAmount=.4;
+   std::vector<Pixel> frame(256);reads=0;
+   render(plan(opaque,16,16),count,&reads,16,16,frame.data());
+   check(reads<=4*256&&equal(frame,image(RendererTransformState{})),"opaque content skips hidden shadow taps");
+ }
  RendererTransformState t;t.cropLeft=t.cropRight=t.cropTop=t.cropBottom=.25;
  auto base=image(t);t.strokeEnabled=true;t.strokeWidth=2;t.strokeColor1={1,0,0,1};t.strokeColor2={0,0,1,1};
  auto stroke=image(t);

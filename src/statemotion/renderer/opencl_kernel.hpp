@@ -24,11 +24,19 @@ inline double4 content(__global const double4* src,int sw,int sh,__global const 
             return (double4)(0.0);
         }
         double4 pixel=(double4)(0.0);
+        if(p[15]!=0.0){
+            *geometry=(double3)(sx,sy,0.0);
+            return at(src,sw,sh,(int)x,(int)y)*p[8];
+        }
         if(sx>-1&&sy>-1&&sx<sw&&sy<sh){
             int u=(int)floor(sx),v=(int)floor(sy);
             double4 a=mix(at(src,sw,sh,u,v),at(src,sw,sh,u+1,v),sx-u);
             double4 b=mix(at(src,sw,sh,u,v+1),at(src,sw,sh,u+1,v+1),sx-u);
             pixel=mix(a,b,sy-v);
+        }
+        if(p[14]==0.0&&p[16]==0.0){
+            *geometry=(double3)(sx,sy,0.0);
+            return pixel*p[8];
         }
         double px=fabs(sx-p[9])-p[11],py=fabs(sy-p[10])-p[12];
         double distance=hypot(fmax(px,0.0),fmax(py,0.0))+fmin(fmax(px,py),0.0)-p[13];
@@ -74,6 +82,7 @@ __kernel void composite(__global const double4* src,__global double4* dst,
         __global const double* p=plans+i*stride;
         if(p[8]<=0.0)continue;
         double4 pixel=content(src,sw,sh,p,x,y,&geo);
+        if(pixel.w==1.0){total+=pixel;continue;}
         double sx=geo.x,sy=geo.y,distance=geo.z;
         double4 background=(double4)(0.0);
         if(p[29]>0.0){

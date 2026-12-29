@@ -267,7 +267,7 @@ static Pixel renderContentPixel(const CpuRenderPlan& p, Sampler sampler, void* u
     result.a *= effectiveOpacity;
 
     // Composite drop shadow behind content
-    if (p.hasShadow) {
+    if (p.hasShadow && result.a != 1.0) {
         double shadowAlphaSum = 0.0;
         const double shadowPx = static_cast<double>(x) - p.shadowOffsetX;
         const double shadowPy = static_cast<double>(y) - p.shadowOffsetY;
@@ -387,6 +387,11 @@ bool renderRows(const CpuRenderPlan& p, Sampler sampler, void* user,
         glow=blurAlpha(out,outW,outH,radius);
     }
     for(int y=firstRow;y<endRow;++y)for(int x=0;x<outW;++x){
+        const size_t index=static_cast<size_t>(y)*outW+x;
+        const Pixel foreground=p.hasGlow?out[index]:renderContentPixel(content,sampler,user,x,y);
+        // A fully opaque premultiplied sample hides every background layer.
+        // Still accumulate this sample for multi-sample shutter renders.
+        if(foreground.a==1.0){storePixel(out[index],foreground,accumulate);continue;}
         Pixel background;
         if(p.hasShadow){
             const int radius=static_cast<int>(std::clamp(std::ceil(p.shadowSoftnessPx),0.0,5.0));
@@ -395,10 +400,8 @@ bool renderRows(const CpuRenderPlan& p, Sampler sampler, void* user,
                 sum+=sampleTransformedAlphaAt(p,sampler,user,x-p.shadowOffsetX+dx,y-p.shadowOffsetY+dy);
             background.a=std::clamp(sum/((2*radius+1)*(2*radius+1))*p.shadowOpacity,0.0,1.0);
         }
-        const size_t index=static_cast<size_t>(y)*outW+x;
         if(p.hasGlow){double alpha=std::clamp(glow[index]*p.glowAmount,0.0,1.0);background=over({alpha,alpha,alpha,alpha},background);}
         if(p.hasStroke)background=over(strokeAt(p,x,y),background);
-        const Pixel foreground=p.hasGlow?out[index]:renderContentPixel(content,sampler,user,x,y);
         storePixel(out[index],over(foreground,background),accumulate);
     }
     return true;

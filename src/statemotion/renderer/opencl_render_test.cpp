@@ -49,6 +49,22 @@ int main(){
         return 0;
     }
 #endif
+    // Cover the direct identity load and hidden-layer branch, with a
+    // translucent hole and a second shutter sample that must be retained.
+    for(auto& px:src)px.a=1;
+    src[w+1].a=.6;
+    RendererTransformState solid;
+    auto direct=plan(solid,w,h);
+    solid.shadowOpacity=.8;solid.shadowSoftness=5;solid.strokeEnabled=true;solid.strokeWidth=3;
+    auto styled=plan(solid,w,h);
+    render(styled,sample,&context,w,h,cpu);
+    if(!device.run({direct,styled},src,dst,w,h))return 22;
+    for(int j=0;j<w*h;++j){
+        const auto a=cpu[j],b=dst[j],c=src[j];
+        if(!(std::abs(a.r+c.r-2*b.r)+std::abs(a.g+c.g-2*b.g)+
+             std::abs(a.b+c.b-2*b.b)+std::abs(a.a+c.a-2*b.a)<1e-8))return 23;
+    }
+    for(auto& px:src)px.a=.6;
     for(int i=0;i<8;i++){
         if(i==1){frame.sampleCount=7;frame.shutterSeconds=.45;}
         if(i==2){frame.effectsA.cropLeft=.2;frame.effectsB.cornerRadius=.8;frame.effectsB.cropTop=.15;}
