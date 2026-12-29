@@ -163,3 +163,18 @@ tasks.push((async () => {
 await Promise.all(tasks);
 console.log(`\nALL PASSED (${passed})`);
 
+
+const {readFileSync}=await import('node:fs');
+const {createMotionSample}=await import('../preview/previewCard.ts');
+const repo=new PresetRepository(makeMemoryFs(),'/thirds');
+await repo.init();
+for(const side of ['left','right']){
+ const item=await repo.import(readFileSync(new URL('../../../../../presets/thirds/slide-'+side+'-third.stmpreset',import.meta.url),'utf8'));
+ const sample=createMotionSample(item,true);
+ assert.equal(sample(1).mask?.width,40);
+ assert.equal(sample(1).mask?.height,67.5);
+ assert.ok(sample(0).transform.startsWith(side==='left'?'translate(-20 ':'translate(140 '));
+ assert.ok(sample(1).transform.startsWith(side==='left'?'translate(20 ':'translate(100 '));
+}
+assert.equal((await repo.list()).length,2);
+pass('import both full-height speaker presets and check exact entry and landing geometry');

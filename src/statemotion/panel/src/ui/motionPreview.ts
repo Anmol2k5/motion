@@ -44,6 +44,17 @@ export class MotionPreview {
    controls.addEventListener(event,e=>e.stopPropagation());
   }
   let sample:ReturnType<typeof createMotionSample>;
+  const mask=svg.querySelector('.sm-tile-mask');
+  const border=svg.querySelector('.sm-motion .sm-tile-border');
+  const still=mask?createMotionSample(preset,true)(0,1).mask:undefined;
+  const updateMask=(box:typeof still)=>{
+   if(!box||!mask)return;
+   for(const key of ['x','y','width','height','rx'] as const){
+    mask.setAttribute(key,String(box[key]));
+    border?.setAttribute(key,String(box[key]));
+   }
+   border?.setAttribute('stroke-width',String(box.stroke));
+  };
   const stateButtons:HTMLButtonElement[]=[];
   const show=(fraction:number,endpoint?:0|1)=>{
    if(this.cancel!==stop){
@@ -54,6 +65,7 @@ export class MotionPreview {
     endpoints.setAttribute('opacity','0');
    }
    const frame=sample(fraction,endpoint);
+   updateMask(frame.mask);
    motion.setAttribute('transform',frame.transform);
    motion.setAttribute('opacity',String(frame.opacity));
    bar.setAttribute('width',String(120*fraction));
@@ -109,6 +121,7 @@ export class MotionPreview {
   const stop=()=>{
    hovering=false;
    clearTimeout(timer);
+   updateMask(still);
    endpoints.setAttribute('opacity','1');
    motion.setAttribute('opacity','0');
    bar.setAttribute('width','0');

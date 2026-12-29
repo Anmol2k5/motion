@@ -1,3 +1,4 @@
+import {cropOffset} from '../domain/cropOffset.ts';
 import {createProgressSample} from '../preview/previewCard.ts';
 import {statePreview} from './statePreview.ts';
 import {routes,transfer,sameSettings} from '../domain/transfer.ts';
@@ -207,6 +208,7 @@ export class InspectorView {
     transferSections.push(this.section('Batch update',[batch,count]));
     let syncCurve=()=>{};
     const refreshFields=new Map<string,()=>void>();
+    const offsetRefreshers:Array<()=>void>=[];
     const symmetry=new Set<string>();
     const opposite:Record<string,string>={left:'right',right:'left',top:'bottom',bottom:'top'};
 
@@ -224,6 +226,7 @@ export class InspectorView {
        this.notice='';status.element.textContent='';
        this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});
        for(const id of Object.keys(values))refreshFields.get(id)?.();
+       offsetRefreshers.forEach(sync=>sync());
       }
       catch(error){restore();this.options.onOperation?.({applied:[],failed:[clip.clipId],skipped:[],reasons:{[clip.clipId]:'Parameter write failed'}});throw error;}
     });
@@ -387,7 +390,71 @@ export class InspectorView {
             });
             flags.append(el('label',{},[link,el('span',{text:state.toUpperCase()})]));
           }
-          controls.push(flags);
+          // Resolve both axes against the original snapshot. A swap must
+          // compensate each destination's own pivot and keep its crop size.
+          const transferOffset=async(routes:[string,string|null][])=>{
+            const patch:ParameterValues={};
+            for(const [dest,source] of routes){
+              for(const axis of ['x','y'] as const){
+                const next=source?cropOffset(snapshot,source,axis).offset:0;
+                const current=cropOffset(snapshot,dest,axis);
+                if(Math.abs(next-current.offset)<1e-10)continue;
+                const delta=current.patch(next);
+                if(symmetry.has(dest)||!Object.keys(delta).length){
+                  status.element.textContent='Unlink Symmetrical Crop and leave enough crop margin on '+dest.toUpperCase()+'.';
+                  return;
+                }
+                const key='transform.anchor.'+dest;
+                const pt=delta[key],prev=patch[key];
+                if(typeof pt==='object'&&typeof prev==='object')delta[key]={...prev,[axis]:pt[axis]};
+                Object.assign(patch,delta);
+              }
+            }
+            if(Object.keys(patch).length)await write(patch,()=>{});
+          };
+          const offsets=el('div',{class:'sm-offsets'},[el('span',{text:'Content Offset'})]);
+          for(const state of ['a','b']){
+            const group=el('div',{class:'sm-compact'},[el('span',{text:state.toUpperCase()})]);
+            for(const axis of ['x','y'] as const){
+              const name='Content Offset '+state.toUpperCase()+' '+axis.toUpperCase();
+              const input=el('input',{type:'number',class:'sm-input',step:'any','aria-label':name});
+              const sync=()=>{
+                const {offset,margin}=cropOffset(snapshot,state,axis);
+                input.value=displayNumber(offset*100);
+                input.min=displayNumber(-margin*100);input.max=displayNumber(margin*100);
+                input.title=name+' (%) · Adjusts crop edges and anchor together';
+              };
+              offsetRefreshers.push(sync);sync();
+              input.addEventListener('change',async()=>{
+                const {patch,margin}=cropOffset(snapshot,state,axis);
+                const change=patch(Number(input.value)/100);
+                if(!input.value.trim()||symmetry.has(state)||!margin||!Object.keys(change).length){
+                  sync();
+                  status.element.textContent=symmetry.has(state)?'Unlink Symmetrical Crop first.':
+                    !margin||margin>=.5?'Crop this axis first and leave some content visible.':
+                    'Enter an offset between '+input.min+' and '+input.max+'%.';
+                  return;
+                }
+                await write(change,sync);
+              });
+              group.append(el('label',{},[el('span',{text:axis.toUpperCase()}),input]));
+            }
+            const reset=el('button',{type:'button',class:'sm-field-reset',text:'↺','aria-label':'Reset Content Offset '+state.toUpperCase()});
+            reset.addEventListener('click',()=>transferOffset([[state,null]]));
+            group.append(reset);
+            offsets.append(group);
+            if(state==='a'){
+              const actions=el('div',{class:'sm-row-buttons'});
+              for(const [icon,name] of [['→','Copy A to B'],['⇄','Swap A and B'],['←','Copy B to A']]){
+                const title=name+' · Content Offset';
+                const button=el('button',{type:'button',text:icon,title,'aria-label':title});
+                button.addEventListener('click',()=>transferOffset(icon==='→'?[['b','a']]:icon==='←'?[['a','b']]:[['a','b'],['b','a']]));
+                actions.append(button);
+              }
+              offsets.append(actions);
+            }
+          }
+          controls.push(offsets,flags);
         }
         const rows=bindings.filter(b=>b.logicalId.endsWith('.a'));
         const routes=el('div',{class:'sm-row-routes'},[el('strong',{text:'⇄','aria-hidden':'true'})]);

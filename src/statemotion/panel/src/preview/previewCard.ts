@@ -162,17 +162,28 @@ export function createProgressSample(p:Pick<StateMotionPreset,"parameters">) {
  return (fraction:number)=>evaluateProgress({...timing,visibleElapsedSeconds:fraction*visibleDurationSeconds}).result.easedProgress;
 }
 
-export function createMotionSample(p:Pick<StateMotionPreset,"parameters">,tile=false){
+export function createMotionSample(p:Pick<StateMotionPreset,"parameters">&{category?:string},tile=false){
  const progress=createProgressSample(p);
+ const pip=tile&&p.category==='Picture in Picture';
  const a=position(p,'a'),b=position(p,'b'),anchorA=anchor(p,'a'),anchorB=anchor(p,'b');
  const pair=(key:string)=>[number(p,'transform.'+key+'.a'),number(p,'transform.'+key+'.b')] as const;
  const sx=pair('scaleX'),sy=pair('scaleY'),angle=pair('rotation'),alpha=pair('opacity');
  return (fraction:number,endpoint?:0|1)=>{
   const t=endpoint??progress(fraction);
   const mix=(from:number,to:number)=>from+(to-from)*t;
+  const crop=(edge:string)=>clampOpacity(mix(number(p,'crop.'+edge+'.a'),number(p,'crop.'+edge+'.b')));
+  const pipGeometry=()=>{
+   const left=crop('left'),top=crop('top');
+   const width=Math.max(0,120*(1-left-crop('right'))),height=Math.max(0,67.5*(1-top-crop('bottom')));
+   const enabled=p.parameters[t<.5?'stroke.enabled.a':'stroke.enabled.b']===true;
+   return {x:rounded(-60+120*left),y:rounded(-33.75+67.5*top),width:rounded(width),height:rounded(height),
+    rx:rounded(crop('cornerRadius')*Math.min(width,height)/2),
+    stroke:enabled?rounded(Math.max(0,mix(number(p,'stroke.width.a'),number(p,'stroke.width.b')))/8):0};
+  };
   const x=60+(mix(a.x,b.x)-.5)*(tile?120:60),y=45+(mix(a.y,b.y)-.5)*(tile?67.5:45);
   return {
-   transform:`translate(${rounded(x)} ${rounded(y)}) rotate(${rounded(mix(...angle)*180/Math.PI)}) scale(${rounded(mix(...sx))} ${rounded(mix(...sy))})${shift((.5-mix(anchorA.x,anchorB.x))*34,(.5-mix(anchorA.y,anchorB.y))*34)}`,
+   ...(pip?{mask:pipGeometry()}:{}),
+   transform:`translate(${rounded(x)} ${rounded(y)}) rotate(${rounded(mix(...angle)*180/Math.PI)}) scale(${rounded(mix(...sx))} ${rounded(mix(...sy))})${shift((.5-mix(anchorA.x,anchorB.x))*(pip?120:34),(.5-mix(anchorA.y,anchorB.y))*(pip?67.5:34))}`,
    opacity:Math.max(0,Math.min(1,mix(...alpha))),
   };
  };
@@ -186,11 +197,18 @@ export function renderTileSvg(p:StateMotionPreset):string{
  const {a,b}=traversal(p);
  const pose=createMotionSample(p,true)(0,pip||b.alpha>=a.alpha?1:0);
  const tint='<linearGradient id="'+id+'-color" x2="0" y2="1"><stop stop-color="'+(pip?'#54209e':'#327efd')+'"/><stop offset="1" stop-color="'+(pip?'#ba44d4':'#16338b')+'"/></linearGradient>';
- const frame=pip
-  ?'<rect x="-32" y="-32" width="64" height="64" rx="'+(number(p,'crop.cornerRadius.b')>.5?32:12)+'" fill="url(#'+id+'-color)"/><circle cy="-7" r="14" fill="#fff7ff"/><path fill="#fff7ff" d="M-22 23Q0 -8 22 23Q0 40 -22 23"/>'
+ const mask=pose.mask;
+ const box=mask?`x="${mask.x}" y="${mask.y}" width="${mask.width}" height="${mask.height}" rx="${mask.rx}"`:'';
+ const paint=(key:string)=>{
+  const color=p.parameters[key+'.b']??canonicalDefault(key+'.b');
+  return typeof color==='string'&&/^#[a-f0-9]{6}$/i.test(color)?color:'#ffffff';
+ };
+ const clip=mask?`<linearGradient id="${id}-border"><stop stop-color="${paint('stroke.color1')}"/><stop offset="1" stop-color="${paint('stroke.color2')}"/></linearGradient><clipPath id="${id}-window"><rect class="sm-tile-mask" ${box}/></clipPath>`:'';
+ const frame=mask
+  ?`<g clip-path="url(#${id}-window)"><rect x="-60" y="-33.75" width="120" height="67.5" fill="url(#${id}-color)"/><circle cy="-7" r="14" fill="#fff7ff"/><path fill="#fff7ff" d="M-22 23Q0 -8 22 23V34H-22Z"/></g><rect class="sm-tile-border" ${box} fill="none" stroke="url(#${id}-border)" stroke-width="${mask.stroke}"/>`
   :'<g transform="scale(1.52)"><rect x="-16" y="-16" width="32" height="32" rx="8" fill="#122343"/><path d="M-9 6L-4 -6 2 6 8 -6" stroke="url(#'+id+'-color)" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>';
  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 11.25 120 67.5" role="img" aria-label="'+escapeXml(p.name+' · '+describePresetMotion(p))+'">'+
- '<defs>'+tint+'<pattern id="'+id+'-check" patternUnits="userSpaceOnUse" width="8" height="8"><rect width="8" height="8" fill="#272727"/><path d="M0 0H4V4H0ZM4 4H8V8H4Z" fill="#242424"/></pattern></defs>'+
+ '<defs>'+tint+clip+'<pattern id="'+id+'-check" patternUnits="userSpaceOnUse" width="8" height="8"><rect width="8" height="8" fill="#272727"/><path d="M0 0H4V4H0ZM4 4H8V8H4Z" fill="#242424"/></pattern></defs>'+
  '<rect y="11.25" width="120" height="67.5" fill="url(#'+id+'-check)"/>'+
  '<g class="sm-endpoints" transform="'+pose.transform+'" opacity="1"><g opacity="'+pose.opacity+'">'+frame+'</g></g>'+
  '<g class="sm-motion" opacity="0">'+frame+'</g><rect class="sm-playhead" y="78" width="0" height=".75" fill="#aaa"/></svg>';

@@ -1,0 +1,42 @@
+{
+  "formatId": "io.github.anmol2k5.statemotion.preset",
+  "schemaVersion": 1,
+  "presetId": "slide-right-third",
+  "name": "Slide Right Third",
+  "description": "Slide a full-height portrait strip into the right third.",
+  "author": "StateMotion",
+  "createdAt": "2026-07-18T00:00:00.000Z",
+  "modifiedAt": "2026-07-18T00:00:00.000Z",
+  "tags": [
+    "pip",
+    "third",
+    "slide",
+    "right"
+  ],
+  "category": "Picture in Picture",
+  "collectionIds": [],
+  "compatibleContract": {
+    "schemaVersion": 1,
+    "bindingRevision": 6,
+    "parameterCount": 72
+  },
+  "parameters": {
+    "transition.easing": 2,
+    "transition.durationSeconds": 0.65,
+    "transform.position.a": {
+      "x": 1.1666666666666667,
+      "y": 0.5
+    },
+    "crop.left.a": 0.3333333333333333,
+    "crop.right.a": 0.3333333333333333,
+    "transform.position.b": {
+      "x": 0.8333333333333334,
+      "y": 0.5
+    },
+    "crop.left.b": 0.3333333333333333,
+    "crop.right.b": 0.3333333333333333
+  },
+  "preview": {
+    "kind": "generated"
+  }
+}

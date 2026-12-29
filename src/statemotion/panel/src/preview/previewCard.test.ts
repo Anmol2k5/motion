@@ -98,3 +98,16 @@ assert.doesNotMatch(renderPreviewSvg(hold),/class="sm-direction-cue"|class="sm-t
 const dangerous={...byName('Soft Exit'),name:'<&"name>'};
 assert.match(renderPreviewSvg(dangerous),/&lt;&amp;&quot;name&gt;/);
 console.log('PASS 105 structurally valid finite SVG thumbnails, real directional and opacity cues including transparent endpoints, scale, rotation, reversal, no motion cues for holds and safe escaping');
+
+for(const p of BUNDLED_PRESETS.filter(p=>p.category==='Picture in Picture')){
+ const sample=createMotionSample(p,true);
+ const original=sample(0,0).mask!,target=sample(1,1).mask!;
+ assert.equal(original.width,120);assert.equal(original.height,67.5);
+ assert.equal(original.rx,0);
+ assert.equal(target.width,p.name.startsWith('Inset')?120:67.5);
+ assert.equal(target.height,67.5);
+ assert.equal(target.rx,p.name.startsWith('Inset')?4.725:33.75);
+ assert.equal(target.stroke>0,p.name.startsWith('Badge'));
+ assert.deepEqual(sample(0).mask,p.name.startsWith('Return')?target:original);
+}
+pass('PIP crop, corner radius, stroke and reversed playback');

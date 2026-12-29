@@ -92,6 +92,14 @@ try {
    document.querySelector('[aria-label="Picture in Picture"]').click();
    await until(()=>document.querySelectorAll('.sm-card').length===16);
    const rect=s=>document.querySelector(s).getBoundingClientRect();
+   const badge=document.querySelector('[aria-label="Badge NE"]');
+   const mask=badge.querySelector('.sm-tile-mask');
+   const slider=badge.querySelector('.sm-transport input');
+   const scrub=v=>{slider.value=v;slider.dispatchEvent(new Event('input'));};
+   scrub('0');check(+mask.getAttribute('width')===120,'Full-frame mask missing');
+   scrub('100');check(+mask.getAttribute('width')===67.5&&+mask.getAttribute('rx')===33.75,'Circle mask missing');
+   badge.querySelector('.sm-preview').click();
+   check(qa.stats.commits===0,'Scrubbing applied a preset');
    const views=[...document.querySelectorAll('.sm-tab')].filter(t=>t.getBoundingClientRect().width).length;
    const tiles=[...document.querySelectorAll('.sm-card-preview')].map(n=>n.getBoundingClientRect());
    check(views===2&&tiles[0].top===tiles[1].top&&tiles[2].top>tiles[0].top,'Dock must show two tabs and two columns');
@@ -295,6 +303,24 @@ try {
    await wait(100);return true;
  `);
  await shot('easing-660.png');
+ evidence.checks.push(await evaluate(`
+  const crop=[...document.querySelectorAll('.sm-accordion-header')].find(h=>h.textContent.includes('Crop & Mask'));
+  if(crop.getAttribute('aria-expanded')!=='true')crop.click();
+  const change=async(f,v)=>{f.value=v;f.dispatchEvent(new Event('change'));await until(()=>!f.disabled)};
+  for(const side of ['a','b']){
+   for(const edge of ['left','right','top','bottom'])await change(document.querySelector('[data-param="crop.'+edge+'.'+side+'"]'),'20');
+   const start=qa.stats.commits;
+   for(const axis of ['X','Y'])await change(document.querySelector('[aria-label="Content Offset '+side.toUpperCase()+' '+axis+'"]'),'5');
+   check(qa.stats.commits===start+2,'Offset undo groups');
+   for(const edge of ['left','top'])check(Math.abs(qa.nativeValue('crop.'+edge+'.'+side)-15)<1e-6,'Window start');
+   for(const edge of ['right','bottom'])check(Math.abs(qa.nativeValue('crop.'+edge+'.'+side)-25)<1e-6,'Window end');
+   const anchor=qa.nativeValue('transform.anchor.'+side);
+   check(Math.abs(anchor.x-45)<1e-6&&Math.abs(anchor.y-45)<1e-6,'Anchor compensation');
+  }
+  crop.scrollIntoView({block:'center'});await wait(80);
+  return {name:'Content Offset on both states and axes with one transaction per edit',pass:true};
+ `));
+ await shot('crop-660.png');
  await cmd('Target.closeTarget',{targetId});
  evidence.passed=true;
  console.log('PASS actual Chromium DOM one-tap disappearance + reapply; synthetic Adobe host only');

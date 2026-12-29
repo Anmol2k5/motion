@@ -43,6 +43,16 @@ function motionLabel(preset:StateMotionPreset):string|undefined{
 // only; persisted preset tags, values, names and object identity stay unchanged.
 function discoveryPreset(preset:StateMotionPreset,query:string):StateMotionPreset{
  const q=query.trim().toLowerCase(),label=motionLabel(preset);
+ if(preset.category==='Picture in Picture'&&q){
+  const point=preset.parameters['transform.position.b'];
+  if(typeof point==='object'){
+   const side=point.x<.5?'left':'right';
+   const row=point.y<.5?'upper':'lower';
+   const shape=preset.parameters['crop.cornerRadius.b']===1?'circle':'round';
+   const words=['pip',row,row==='upper'?'top':'bottom',side,shape,shape==='circle'?'circular':'rounded',...preset.name.toLowerCase().split(' ')];
+   if(q.split(/[\s-]+/).every(part=>words.includes(part)))return {...preset,tags:[...preset.tags,q]};
+  }
+ }
  if(!label||q.length<3)return preset;
  const aliases=label==='Fade out'?['disappear','vanish','fade out']:['appear','reveal','fade in'];
  if(!aliases.some(alias=>alias.startsWith(q)))return preset;

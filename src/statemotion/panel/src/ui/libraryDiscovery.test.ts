@@ -22,6 +22,12 @@ const view=new LibraryView({list:async()=>[...BUNDLED_PRESETS,hold,reverse,rever
 const card=(name:string)=>root.querySelectorAll('.sm-card').find(c=>c.getAttribute('aria-label')===name);
 const search=()=>root.querySelector('[aria-label="Search presets"]')!;
 await view.render(container);
+search().value='PIP upper right circle';await search().dispatch('input');
+assert.ok(card('Portrait NE')&&card('Badge NE')&&card('Return NE'));
+assert.ok(!card('Inset NE')&&!card('Portrait SW'));
+search().value='bottom left rounded';await search().dispatch('input');
+assert.ok(card('Inset SW')&&!card('Badge SW'));
+search().value='';await search().dispatch('input');
 assert.equal(root.querySelectorAll('.sm-card').length,108);
 assert.equal(checked,0,'opening the gallery should not query Premiere');
 assert.match(root.querySelector('.sm-presets-count')!.textContent,/108 presets/);

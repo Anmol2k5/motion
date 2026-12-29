@@ -867,3 +867,11 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
  .sm-tools .sm-easing-grid .sm-curve-editor {flex-basis:145px}
  .sm-tools .sm-easing-grid .sm-timing {flex-basis:170px}
 }
+.sm-tools .sm-offsets {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;padding:4px 0;font-size:11px}
+.sm-tools .sm-offsets label {display:flex;align-items:center;gap:2px;color:#aaa}
+.sm-editor .sm-tools .sm-offsets .sm-compact {flex-wrap:nowrap;gap:3px}
+.sm-editor .sm-tools .sm-offsets .sm-input[type=number] {width:42px}
+@media(max-width:510px){
+ .sm-tools .sm-offsets>span {flex-basis:100%}
+ .sm-tools .sm-offsets .sm-row-buttons {order:3;flex-basis:100%}
+}
