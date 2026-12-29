@@ -14,9 +14,16 @@ try{
  assert.ok(preflightNative({platform:'win32',sdk:'',run:()=>({status:0,stdout:'tool'})}).blockers.some(s=>/STATEMOTION_SDK/.test(s)));
  assert.equal(preflightNative({platform:'win32',sdk,run:()=>({status:1,stderr:'not found'})}).ready,false);
  assert.equal(preflightNative({platform:'win32',sdk:path.join(temp,'missing'),run:()=>({status:0})}).ready,false);
+ assert.equal(preflightNative({platform:'win32',sdk,run:()=>({status:0})}).ready,false,'no object was produced');
  let mode='success',builds=0;
  const run=(command,args,options)=>{
   assert.equal(options.shell,false,'paths and arguments cannot be shell-interpolated');
+  if(command==='cl.exe'){
+   assert.ok(args.includes('/c')&&args.includes('probe.cpp')&&!args.includes('/?'));
+   assert.match(readFileSync(path.join(options.cwd,'probe.cpp'),'utf8'),/_M_X64/);
+   writeFileSync(path.join(options.cwd,'probe.obj'),'compiler output fixture');
+   return {status:0,stdout:'MSVC fixture'};
+  }
   if(command==='git')return {status:0,stdout:args[0]==='rev-parse'?'a'.repeat(40)+'\n':''};
   if(args.includes('/t:Rebuild')){
    builds++;

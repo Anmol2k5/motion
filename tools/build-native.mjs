@@ -1,4 +1,6 @@
 // Windows-only native rebuild. Never installs plugins or certifies Premiere behavior.
+import {tmpdir} from 'node:os';
+import {rmSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {existsSync,statSync,readFileSync,writeFileSync,mkdirSync,mkdtempSync,realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -51,9 +53,26 @@ export function preflightNative({platform=process.platform,sdk=process.env.STATE
   checkFile(opensslRoot&&path.join(opensslRoot,'include/openssl/opensslv.h'),'OpenSSL version header missing from development installation.');
   checkFile(cryptoLib,'Set STATEMOTION_OPENSSL_CRYPTO_LIB to the matching Windows x64 libcrypto library.');
  }
- if(platform==='win32')for(const [command,args] of [[msbuild,['/version','/nologo']],['cl.exe',['/?']]]){
-  const result=run(command,args,{encoding:'utf8',shell:false});tools[command]=text(result);
-  if(result.status!==0)blockers.push(`Cannot run ${command}; use an x64 Visual Studio developer prompt with the selected toolset and Windows SDK.`);
+ if(platform==='win32'){
+  const ms=run(msbuild,['/version','/nologo'],{encoding:'utf8',shell:false,timeout:30000});
+  tools[msbuild]=text(ms);
+  if(ms.status!==0)blockers.push('Cannot run MSBuild in the Visual Studio developer prompt.');
+  // cl /? may fail or paginate in a non-interactive environment, even when
+  // compiling works. Check C++17, actual target architecture and SDK headers.
+  const dir=mkdtempSync(path.join(tmpdir(),'sm-compiler-'));
+  try{
+   writeFileSync(path.join(dir,'probe.cpp'),[
+    '#include <windows.h>', '#include <filesystem>',
+    '#if !defined(_M_X64) || defined(_M_ARM64EC)', '#error Need x64 MSVC', '#endif',
+    'static_assert(sizeof(void*)==8);','int main(){return 0;}'
+   ].join('\n'));
+   const result=run('cl.exe',['/std:c++17','/EHsc','/c','/Foprobe.obj','probe.cpp'],
+    {cwd:dir,encoding:'utf8',shell:false,timeout:45000});
+   tools['cl.exe']=text(result);
+   const object=path.join(dir,'probe.obj');
+   if(result.status!==0||!existsSync(object)||statSync(object).size===0)
+    blockers.push('MSVC x64 C++17 compile probe failed. Use a VS x64 developer prompt with Windows SDK. '+text(result).slice(-600));
+  }finally{rmSync(dir,{recursive:true,force:true});}
  }
  return {ready:blockers.length===0,blockers,tools,hostValidation:'NOT_YET_TESTED',licenseProfile:commercial?'commercial':'development',toolset};
 }
