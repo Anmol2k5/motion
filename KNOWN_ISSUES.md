@@ -1,4 +1,15 @@
 # Known issues and genuine prerequisites
+
+## Current blockers e8e0b36
+
+- P0. Historical visible identity failed at 120 maximum channel difference against a limit of 12. Exact neutral copying fixes a separate transparent RGB defect. Reproduce inside Premiere.
+- P0. No signed Windows build or current live host evidence. Manually inspect renamed effects and nonstandard plugin paths. Do not replace any personal installation with the QA profile.
+- P0. Real payment, activation, recovery, offline lease, refunds, signed update and clean installation remain unverified. Launching Creative Cloud still requires user consent and the production helper needs separate verification.
+- P1. CPU transforms missed the 30 fps target in the synthetic 1080p test. Cold UI startup sometimes exceeded one second. GPU driver performance, project stability, Windows scaling and queued export remain unknown.
+- P1. Check the [release checklist](PRODUCTION_CHECKLIST.md) and [review material](docs/marketplace/README.md). The packager uses deprecated transitive glob and inflight releases despite zero advisories in this audit. A host without file size metadata only permits a post-read size check.
+
+## Historical record
+
 - Windows existing installed StateMotion.aex differs from prior tested build. Preserve existing plugin; final exact candidate must be validated rather than attributing old plugin results.
 - Premiere installed 26.0.2; production panel manifest 26.3; Hybrid native addon documented 26.2+. Any 26.0 JS-only diagnostic profile is internal, not a supported full commercial runtime. UDT and AME absent in standard app paths.
 - Source-time layer checkout cannot be assumed to preserve upstream effects; Manual Progress is sampled separately with balanced API calls, not source footage temporal resampling.

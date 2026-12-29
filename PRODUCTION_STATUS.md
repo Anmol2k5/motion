@@ -1,5 +1,14 @@
 # StateMotion production engineering status
 
+## Local integration e8e0b36 • hold release
+
+Started from clean local 2e0a314. Integrated relevant b55a9de changes without dropping the newer build, activation and GPU paths. The six workstreams produced [native](docs/production/native-audit.md), [host](docs/production/host-audit.md), [UI](docs/production/ui-audit.md), [preset](docs/production/preset-acceptance.md), [commercial](docs/production/commercial-audit.md) and [independent QA](docs/production/independent-audit.md) evidence. The full panel has two isolated test packages. No customer installer exists for this source.
+
+Use the [checklist](PRODUCTION_CHECKLIST.md), [compatibility matrix](COMPATIBILITY_MATRIX.md) and [release evidence](RELEASE_EVIDENCE.md) for current decisions. Prior desktop reports refer to other checkouts and hardware.
+
+## Historical record
+
+
 **Status:** in development; no commercial release. **Owner-authorized scope:** local engineering only. Do not publish/deploy paid services or distribute an uncertified plugin.
 
 ## Starting checkpoint
