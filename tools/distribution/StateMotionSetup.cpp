@@ -224,7 +224,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
             return 1;
         }
         if(!runWorker(package,L"InstallBundle",false,true)) {
-            show(L"Installation preflight failed. Check MediaCore, the Microsoft VC++ x64 runtime and any previous StateMotion installation. No components were installed.",MB_OK|MB_ICONERROR);
+            show(L"Installation preflight failed. Check MediaCore, the Microsoft VC++ x64 runtime and duplicate StateMotion.aex files in Premiere PlugIns or MediaCore. No components were installed.",MB_OK|MB_ICONERROR);
             return 1;
         }
         if(!runWorker(package,L"InstallBundle",true)) {

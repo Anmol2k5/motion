@@ -61,7 +61,7 @@ function webhookPayload(f, id, event, claimId, overrides = {}, metaOverrides = {
     meta: { event_name: event, ...(claimId ? { custom_data: { statemotion_claim_id: claimId } } : {}), ...metaOverrides },
     data: { type: 'orders', id, attributes: {
       store_id: f.config.payments.storeId, customer_id: 99, status: refund ? 'refunded' : 'paid',
-      refunded: refund, refunded_amount: refund ? 200 : 0, test_mode: true,
+      total: 200, refunded: refund, refunded_amount: refund ? 200 : 0, test_mode: true,
       first_order_item: { variant_id: f.config.payments.variantId, test_mode: true }, ...overrides,
     }},
   });
@@ -193,6 +193,10 @@ test('refund and out-of-order webhook tombstones fail closed; foreign events rej
     assert.equal((await payment('401','order_created',c.claimId,{first_order_item:{variant_id:4,test_mode:true}})).status,400);
     assert.equal((await payment('401','order_created',c.claimId,{test_mode:false})).status,400);
     assert.equal((await payment('401','order_created',c.claimId,{status:'pending'})).status,400);
+    for (const total of [undefined, null, '200', 0, -1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal((await payment('401','order_created',c.claimId,{total})).status,400);
+    }
+    assert.equal(f.db.prepare("SELECT count(*) AS n FROM licenses WHERE kind='paid'").get().n,0);
     await payment('401','order_created',c.claimId);
     const key=(await api(base,'/v1/claim',{claimId:c.claimId,claimSecret:c.claimSecret})).value.licenseKey;
     const grant=(await api(base,'/v1/activate',{licenseKey:key,deviceId:A})).value;

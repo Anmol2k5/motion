@@ -76,7 +76,7 @@ try{
  await until("document.getElementById('status').textContent.includes('has not verified payment')");
  assert.equal(await evaluate("document.getElementById('license-key').value"),'');
  const raw=JSON.stringify({meta:{event_name:'order_created',custom_data:{statemotion_claim_id:claimId}},
-   data:{type:'orders',id:'1001',attributes:{store_id:1,customer_id:10,status:'paid',refunded:false,refunded_amount:0,
+   data:{type:'orders',id:'1001',attributes:{store_id:1,customer_id:10,status:'paid',total:200,refunded:false,refunded_amount:0,
    test_mode:true,first_order_item:{variant_id:2,test_mode:true}}}});
  const webhook=await fetch(base+'/v1/webhooks/lemonsqueezy',{method:'POST',headers:{'content-type':'application/json','x-event-name':'order_created',
  'x-signature':createHmac('sha256',secret).update(raw).digest('hex')},body:raw});

@@ -179,7 +179,7 @@ function Assert-VisualCppRuntime($Package) {
     }
 }
 
-function Assert-HostVersion([version]$Minimum) {
+function Get-PremiereExecutables {
     $executables = @()
     $appKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Adobe Premiere Pro.exe'
     if (Test-Path -LiteralPath $appKey) {
@@ -192,7 +192,34 @@ function Assert-HostVersion([version]$Minimum) {
             $executables += (Join-Path $directory.FullName 'Adobe Premiere Pro.exe')
         }
     }
-    foreach ($exe in $executables | Sort-Object -Unique) {
+    return @($executables | Sort-Object -Unique)
+}
+function Get-PremiereLocalPluginRoots {
+    # App-local folders are discovery only. Never install into these paths.
+    $roots = @()
+    foreach ($exe in (Get-PremiereExecutables)) {
+        if (-not [IO.Path]::IsPathRooted($exe)) { continue }
+        foreach ($folder in @('PlugIns','Plug-ins')) {
+            $roots += Join-Path (Split-Path -Parent $exe) $folder
+        }
+    }
+    $key = 'HKLM:\SOFTWARE\Adobe\Premiere Pro'
+    if (Test-Path -LiteralPath $key) {
+        foreach ($versionKey in (Get-ChildItem -LiteralPath $key)) {
+            $value = $versionKey.GetValue('PluginInstallPath')
+            if ($value -is [string] -and $value.Trim()) {
+                $roots += [Environment]::ExpandEnvironmentVariables($value)
+            }
+        }
+    }
+    foreach ($root in ($roots | Sort-Object -Unique)) {
+        if ([IO.Path]::IsPathRooted($root) -and (Test-Path -LiteralPath $root -PathType Container)) {
+            Assert-NoReparse $root
+        }
+    }
+}
+function Assert-HostVersion([version]$Minimum) {
+    foreach ($exe in (Get-PremiereExecutables)) {
         if (Test-Path -LiteralPath $exe -PathType Leaf) {
             $item = Get-Item -LiteralPath (Assert-NoReparse $exe)
             if ($item.Name -ine 'Adobe Premiere Pro.exe') { continue }
@@ -272,16 +299,17 @@ function Assert-NoDuplicateNative($Paths, [string]$Allowed) {
     # Enumerate without following junctions or links. If a plugin subtree cannot
     # be inspected safely, stop; do not pretend duplicates have been excluded.
     $visited = 0
-    foreach ($base in $Paths) {
+    $scanPaths = @($Paths) + @(Get-PremiereLocalPluginRoots)
+    foreach ($base in ($scanPaths | Sort-Object -Unique)) {
         $dirs = New-Object 'System.Collections.Generic.Stack[string]'
         $dirs.Push($base)
         while ($dirs.Count) {
             $visited += 1
-            if ($visited -gt 10000) { throw 'MediaCore scan exceeds safety bound; inspect manually.' }
+            if ($visited -gt 10000) { throw 'Plugin scan exceeds safety bound; inspect manually.' }
             $dir = $dirs.Pop()
             foreach ($item in (Get-ChildItem -LiteralPath $dir -Force)) {
                 if ($item.PSIsContainer) {
-                    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot inspect linked MediaCore folder: $($item.FullName)" }
+                    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot inspect linked plugin folder: $($item.FullName)" }
                     $dirs.Push($item.FullName)
                 } elseif ($item.Name -ieq 'StateMotion.aex' -and $item.FullName -ine $Allowed) {
                     throw "Duplicate/unmanaged StateMotion effect: $($item.FullName). Remove or back up manually before installation."
@@ -334,11 +362,11 @@ function Install-Native([string]$Directory, [string]$Binary, [string]$Receipt, $
         $problem = $_.Exception.Message
         try {
             if ($receiptChanged) {
-                if (Test-Path -LiteralPath $backupReceipt) { [IO.File]::Replace($backupReceipt,$Receipt,$null) }
+                if (Test-Path -LiteralPath $backupReceipt) { [IO.File]::Replace($backupReceipt,$Receipt,[System.Management.Automation.Language.NullString]::Value) }
                 elseif ($null -eq $Owner) { [IO.File]::Delete($Receipt) }
             }
             if ($nativeChanged) {
-                if (Test-Path -LiteralPath $backupNative) { [IO.File]::Replace($backupNative,$Binary,$null) }
+                if (Test-Path -LiteralPath $backupNative) { [IO.File]::Replace($backupNative,$Binary,[System.Management.Automation.Language.NullString]::Value) }
                 elseif ($null -eq $Owner -and (Get-ExactHash $Binary) -eq $nativeHash) { [IO.File]::Delete($Binary) }
             }
             $restored = Get-OwnedReceipt $Receipt $Binary

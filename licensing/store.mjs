@@ -166,7 +166,9 @@ export function createStore({ db, signing, keySeed, clock = unix, config = {} })
       a.first_order_item?.test_mode !== payments.testMode ||
       !Number.isSafeInteger(a.customer_id) || a.customer_id < 1 ||
       typeof a.refunded !== 'boolean') invalid();
-    if (event === 'order_created' && (a.status !== 'paid' || a.refunded || a.refunded_amount !== 0)) invalid();
+    // Match verify-paid-order's paid entitlement rule, without blocking refund notifications.
+    if (event === 'order_created' && (a.status !== 'paid' || a.refunded || a.refunded_amount !== 0 ||
+      !Number.isSafeInteger(a.total) || a.total <= 0)) invalid();
     if (event === 'order_refunded' && !((a.status === 'refunded' && a.refunded) ||
       (a.status === 'partial_refund' && !a.refunded && Number.isSafeInteger(a.refunded_amount) && a.refunded_amount > 0))) invalid();
 
