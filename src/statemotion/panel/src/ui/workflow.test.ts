@@ -24,12 +24,10 @@ await view.render(container);
 await action('find');
 assert.match(root.textContent,/1 other matching/);
 await action('copy');
-const stage=root.querySelector('.sm-stage')!;
-await root.querySelector('.sm-playback')!.querySelectorAll('button')[2].click();
-await stage.dispatch('mousedown',{clientX:100,clientY:50});
-await document.dispatch('mousemove',{clientX:120,clientY:50});
+const x=root.querySelector('[data-param="transform.position.a"]')!;
+x.value='60';
 assert.equal(commits,0);
-await document.dispatch('mouseup',{clientX:120,clientY:50});
+await x.dispatch('change');
 assert.deepEqual(settings.source['transform.position.a'],{x:.6,y:.5});
 assert.equal(commits,1);
 await action('update-matches');
@@ -53,7 +51,7 @@ const bridge=new UxpHostBridge({Project:{getActiveProject:async()=>({getActiveSe
 const items=await bridge.sequenceClips();
 await bridge.selectClips(items);
 assert.deepEqual(selectedItems,clips.slice(0,2));
-console.log('PASS preview drag, clipboard routing, sequence match, stale clips and track selection');
+console.log('PASS numeric position edit, clipboard routing, sequence match, stale clips and track selection');
 
 let installed=false,attempts=0;
 const blank=new PremiereAdapter({

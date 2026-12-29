@@ -107,7 +107,7 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
   await repo.create({...preset,name:name.trim()});record({applied:[clip.clipId],failed:[],skipped:[],reasons:{}},'Capture preset','saved');
   return true;
  };
- const inspector=new InspectorView(adapter,{onBrowsePresets:()=>{libraryView.selectEffectMode();return selectTab(0);},promptName:initial=>interaction.prompt('Preset name',initial),confirmRemoval:()=>interaction.confirm('Remove StateMotion from selected clips?'),confirmReset:()=>interaction.confirm('Reset StateMotion parameters on selected compatible clips to defaults?'),onOperation:report=>record(report,'Inspector')});inspector.setRepository(repo);
+ const inspector=new InspectorView(adapter,{onBrowsePresets:()=>{libraryView.selectEffectMode();return selectTab(0);},confirmReset:()=>interaction.confirm('Reset StateMotion parameters on selected compatible clips to defaults?'),onOperation:report=>record(report,'Inspector')});
  const libraryView=new LibraryView(repo,getLibrary,{
   onCapture:capture,
   onChooseKeyframe:async preset=>{
@@ -131,7 +131,7 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
   onApply:async(preset,selectionClipIds)=>{
    const report=await adapter.applyPresetToSelection(preset,selectionClipIds);
    if(report.applied.length){
-    inspector.setLastPreset(preset);
+
     if(supportsKeyframePreset(preset))chosenKeyframePreset=preset;
     try{await repo.updateLibrary(library=>({...library,recentlyUsed:[preset.presetId,...library.recentlyUsed.filter(id=>id!==preset.presetId)].slice(0,12)}));}
     catch{report.warning='Applied, but recent history could not be saved.';}

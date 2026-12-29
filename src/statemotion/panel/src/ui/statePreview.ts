@@ -45,9 +45,9 @@ function createScene(main:boolean,label:string){
  return {svg,subject:svg.querySelector('.sm-subject')!,border:svg.querySelector('.sm-border')!,mask:svg.querySelector('.sm-mask')!,paint:svg.querySelector('.sm-paint')!,from:svg.querySelector('.sm-from')!,to:svg.querySelector('.sm-to')!,paintId:id+'-paint'};
 }
 
-export function statePreview(values:ParameterValues,commit:(patch:ParameterValues)=>Promise<void>){
+export function statePreview(values:ParameterValues,commit?:(patch:ParameterValues)=>Promise<void>){
  const scene=createScene(true,'Illustrative motion editing canvas'),svg=scene.svg;
- const endpointScenes=[createScene(false,'Illustrative State A'),createScene(false,'Illustrative State B')];
+ const endpointScenes=commit?[createScene(false,'Illustrative State A'),createScene(false,'Illustrative State B')]:[];
  const slider=el('input',{type:'range',min:'0',max:'1000',value:'0','aria-label':'Preview time'});
  const play=el('button',{text:'Play',type:'button'}),loop=el('button',{text:'Loop',type:'button','aria-pressed':'false'});
  const time=el('small',{class:'sm-preview-time',text:'0.00 s'});
@@ -58,13 +58,17 @@ export function statePreview(values:ParameterValues,commit:(patch:ParameterValue
   'aria-label':'Edit State '+(i===0?'A':'B'),'aria-pressed':'false',
  },[el('strong',{class:'sm-endpoint-title',text:i===0?'State A':'State B'}),s.svg,readouts[i]]));
  const endpoints=el('div',{class:'sm-state-pair sm-endpoints','aria-label':'Animation endpoints'},states);
- const buttons=el('div',{class:'sm-playback'},[transport,endpoints]);
+ const buttons=el('div',{class:'sm-playback'},commit?[transport,endpoints]:[transport]);
  const mode=el('small',{class:'sm-preview-mode sm-status-chip',text:'Preview'});
  const header=el('div',{class:'sm-preview-head'},[el('strong',{text:'Motion canvas'}),mode]);
  const toolRow=el('div',{class:'sm-canvas-tools','aria-label':'Canvas edit mode'});
  const guidesButton=el('button',{class:'sm-guide-toggle',type:'button',text:'Guides','aria-label':'Show endpoint guides','aria-pressed':'true'});
  const status=el('small',{class:'sm-canvas-status',text:'Select State A or B to edit.'});
- const panel=el('div',{class:'sm-sample'},[header,el('small',{text:'Illustrative artwork - not actual clip pixels'}),el('div',{class:'sm-stage-wrap'},[svg]),buttons,toolRow,status]);
+ const stage=el('div',{class:'sm-stage-wrap'},[svg]);
+ const panel=el('div',{class:'sm-sample'},commit
+  ?[header,el('small',{text:'Illustrative artwork - not actual clip pixels'}),stage,buttons,toolRow,status]
+  :[stage,buttons]);
+ if(!commit)svg.setAttribute('tabindex','-1');
  let progress=createProgressSample({parameters:values});
  let fraction=0,side:0|1|undefined,timer:ReturnType<typeof setTimeout>|undefined;
  let tool:CanvasTool='move',draft:ParameterValues={},cancelDrag:(()=>void)|undefined,disposed=false,showGuides=true;
@@ -156,9 +160,9 @@ export function statePreview(values:ParameterValues,commit:(patch:ParameterValue
    hint=value+' · '+(radial&&!showGuides?'Drag on the canvas.':hints[tool])+' '+shortcuts;
   }
   status.textContent=hint;
-  svg.setAttribute('aria-label','Illustrative motion editing canvas. '+mode.textContent+'. '+tool+'. '+hint);
+  svg.setAttribute('aria-label',!commit?'Illustrative animation preview':'Illustrative motion editing canvas. '+mode.textContent+'. '+tool+'. '+hint);
   states.forEach((b,i)=>b.setAttribute('aria-pressed',String(side===i)));
-  if(updateEndpoints)drawEndpoints();
+  if(commit&&updateEndpoints)drawEndpoints();
  }
  function pause(){clearTimeout(timer);timer=undefined;play.textContent='Play';}
  states.forEach((button,index)=>button.addEventListener('click',()=>{
@@ -177,7 +181,7 @@ export function statePreview(values:ParameterValues,commit:(patch:ParameterValue
   showGuides=!showGuides;guidesButton.setAttribute('aria-pressed',String(showGuides));draw(false);
  });
  toolRow.append(guidesButton);
- slider.addEventListener('input',()=>{if(!canInteract())return;cancelGesture();pause();side=undefined;fraction=Number(slider.value)/1000;draw(false);});
+ slider.addEventListener('input',()=>{if(!canInteract())return;const next=Number(slider.value)/1000;cancelGesture();pause();side=undefined;fraction=next;draw(false);});
  loop.addEventListener('click',()=>loop.setAttribute('aria-pressed',String(loop.getAttribute('aria-pressed')!=='true')));
  play.addEventListener('click',()=>{
   if(timer!==undefined){pause();return;}
@@ -216,7 +220,7 @@ export function statePreview(values:ParameterValues,commit:(patch:ParameterValue
    tool==='scale'?{x:origin.x+delta,y}:{x:origin.x+direction[0]*step,y:y+direction[1]*step};
   const gesture=beginCanvasGesture(values,endpoint,tool,origin);
   const patch=gesture&&canvasPatch(gesture,destination);
-  if(patch&&Object.keys(patch).length){pause();await commit(patch);}
+  if(patch&&Object.keys(patch).length){pause();await commit?.(patch);}
  });
  svg.addEventListener('mousedown',event=>{
   if(side===undefined||!canInteract()||event.button>0)return;
@@ -248,7 +252,7 @@ export function statePreview(values:ParameterValues,commit:(patch:ParameterValue
    const p=okay?stagePoint(rect,{x:e.clientX,y:e.clientY}):null;
    const patch=p?canvasPatch(gesture,p):null;
    cancelGesture();
-   if(patch&&Object.keys(patch).length)await commit(patch);
+   if(patch&&Object.keys(patch).length)await commit?.(patch);
   };
   cancelDrag=remove;
   document.addEventListener('mousemove',move);document.addEventListener('mouseup',release);

@@ -156,40 +156,36 @@ try {
  await shot('full-library-660.png');
  evidence.checks.push(await evaluate(`
   qa.selectLinked();document.querySelector('[data-tab="inspector"]').click();
-  await until(()=>document.querySelector('.sm-state-btn[data-endpoint="A"]'));
-  const a=document.querySelector('.sm-state-btn[data-endpoint="A"]'),b=document.querySelector('.sm-state-btn[data-endpoint="B"]'),stage=document.querySelector('.sm-stage');
-  check(a.querySelector('.sm-state-thumb .sm-subject').getAttribute('opacity')==='0','State A thumbnail did not represent zero opacity');
-  check(b.querySelector('.sm-state-thumb .sm-subject').getAttribute('opacity')==='1','State B thumbnail did not represent full opacity');
-  a.click();check(stage.getAttribute('data-stage-mode')==='A','A selection failed');
-  check(stage.querySelector('.sm-subject').getAttribute('opacity')==='0','A sample opacity wrong');
-  check(stage.querySelector('.sm-guides').getAttribute('visibility')==='visible','Transparent A endpoint must remain editable');
-  const guides=document.querySelector('.sm-guide-toggle');guides.click();check(stage.querySelector('.sm-guides').getAttribute('visibility')==='hidden','Guide toggle did not hide guides');guides.click();
-  b.click();check(stage.getAttribute('data-stage-mode')==='B','B selection failed');
-  check(stage.querySelector('.sm-subject').getAttribute('opacity')==='1','B sample opacity wrong');
-  check(document.body.textContent.includes('Illustrative artwork - not actual clip pixels'),'Sample does not identify its evidence boundary');
-  check(qa.stats.commits===2,'Changing preview endpoint or guide toggles wrote to host');
-  return {name:'Independent A/B thumbnails and endpoint previews; zero-opacity editable guides; toggle safe; schematic labelled; no host write',pass:true};
+  await until(()=>document.querySelector('.sm-preview-title'));
+  const panel=document.querySelector('#sm-panel-inspector');
+  check(!panel.querySelector('.sm-state-btn,.sm-live,.sm-guide-toggle,.sm-canvas-tools,.sm-editor-quick,[data-action="live"]'),'Unexpected preview controls');
+  check(!/Illustrative sample|Live sequence|Clip actions|Copy A → B/i.test(panel.textContent),'Extra inspector text');
+  check(panel.querySelector('.sm-tools').firstElementChild.classList.contains('sm-parameters'),'Parameters must follow preview');
+  const slider=panel.querySelector('[aria-label="Preview time"]');
+  for(const [time,alpha] of [[0,0],[1000,1]]){
+   slider.value=String(time);slider.dispatchEvent(new Event('input'));
+   check(Number(panel.querySelector('.sm-stage .sm-subject').getAttribute('opacity'))===alpha,'Wrong preview endpoint '+time+' actual '+panel.querySelector('.sm-stage .sm-subject').getAttribute('opacity')+' at '+slider.value+' disabled '+slider.disabled);
+  }
+  check(qa.stats.commits===2,'Scrubbing edited the clip');
+  return {name:'Read-only Manage transport, correct A/B opacity and direct parameter access',pass:true};
  `));
- await evaluate("document.querySelector('.sm-guide-toggle').click();await wait(75);return true;");
- await shot("manage-660.png");
- await evaluate("document.querySelector('.sm-guide-toggle').click();await wait(75);return true;");
- await shot('state-b-edit-660.png');
+ await shot('manage-660.png');
  await cmd('Emulation.setDeviceMetricsOverride',{width:454,height:412,deviceScaleFactor:1,mobile:false},sessionId);
  await evaluate("await wait(80);check(document.querySelector('.sm-monitor').getBoundingClientRect().right<=document.querySelector('.sm-transfers').getBoundingClientRect().left,'Transfer tools overlap');return true;");
  await shot('manage-454.png');
  for(const scale of [1,1.25,1.5,2]){
   await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:820,deviceScaleFactor:scale,mobile:false},sessionId);
   evidence.checks.push(await evaluate(`
-   document.querySelector('[data-canvas-tool="rotate"]').click();
+
    await wait(60);
    check(devicePixelRatio===${scale},'Unexpected pixel ratio');
    check(document.querySelector('#app').scrollWidth<=innerWidth+1,'Inspector overflow');
-   const grip=document.querySelector('.sm-grip'),rect=grip.getBoundingClientRect();
-   check(getComputedStyle(grip).visibility==='visible'&&rect.width>0&&rect.height>0&&rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight,'Missing rotation handle');
-   check(qa.stats.commits===2,'Changing tool wrote to host');
-   return {name:'Inspector rotation handle at '+devicePixelRatio+'x',pass:true};
+   const rect=document.querySelector('.sm-stage').getBoundingClientRect();
+   check(rect.width>0&&rect.height>0&&rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight,'Clipped preview');
+   check(qa.stats.commits===2,'Resizing wrote to host');
+   return {name:'Manage preview at '+devicePixelRatio+'x',pass:true};
   `));
-  await shot('rotation-660-'+Math.round(scale*100)+'.png');
+  await shot('preview-660-'+Math.round(scale*100)+'.png');
  }
  await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:820,deviceScaleFactor:1,mobile:false},sessionId);
  // Read the locked source presets independently; evaluate each card in actual browser DOM.

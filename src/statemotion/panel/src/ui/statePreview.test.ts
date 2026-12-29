@@ -83,3 +83,16 @@ assert.deepEqual(Object.keys(commits[4]).sort(),['transform.anchor.b','transform
 preview.dispose();
 await stateA.click();await stage.dispatch('keydown',{key:'ArrowDown'});assert.equal(commits.length,5);
 console.log('PASS independent endpoint thumbnails, zero-opacity editing guides, staged draft cancellation, keyboard nudging, playback isolation and disposed canvas fence');
+
+const playback=statePreview({'transform.opacity.a':0,'transform.opacity.b':1});
+container.append(playback.panel);
+const monitor=playback.panel as unknown as TestElement;
+const scrub=monitor.querySelector('[aria-label="Preview time"]')!;
+for(const [value,alpha] of [['1000','1'],['0','0']]){
+ scrub.value=value;
+ await scrub.dispatch('input');
+ assert.equal(scrub.value,value,'canceling a draft must not rewind the preview');
+ assert.equal(monitor.querySelector('.sm-subject')!.getAttribute('opacity'),alpha);
+}
+assert.equal(monitor.querySelectorAll('button').length,2);
+playback.dispose();

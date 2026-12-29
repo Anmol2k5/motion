@@ -1,7 +1,6 @@
-import {livePreview} from './livePreview.ts';
 import {createProgressSample} from '../preview/previewCard.ts';
 import {statePreview} from './statePreview.ts';
-import {groups,routes,transfer,sameSettings} from '../domain/transfer.ts';
+import {routes,transfer,sameSettings} from '../domain/transfer.ts';
 import type {ClipRef} from '../host/premiereAdapter.ts';
 import type {ParameterValues} from '../domain/presetSchema.ts';
 // Inspector edits canonical values; native units and transactions stay in the host seam.
@@ -10,21 +9,16 @@ import { OperationStatus } from './operationStatus.ts';
 import { CurveEditor } from './curveEditor.ts';
 import { BINDINGS, type ParameterBinding } from '../../../../../shared/generated/parameterBindings.ts';
 import { canonicalDefault } from '../domain/parameterValues.ts';
-import { buildUserPresetFromConfig, type ParameterValue, type StateMotionPreset, type CanonicalStateMotionConfig } from '../domain/presetSchema.ts';
+import { type ParameterValue, type CanonicalStateMotionConfig } from '../domain/presetSchema.ts';
 import type { PremiereAdapter, ApplyReport } from '../host/premiereAdapter.ts';
-import type { PresetRepository } from '../domain/presetStorage.ts';
 export interface InspectorOptions {
   onBrowsePresets?:()=>void|Promise<void>;
-  promptName?:(initial:string)=>Promise<string|null>;
-  confirmRemoval?:()=>Promise<boolean>;
   confirmReset?:()=>Promise<boolean>;
   onOperation?:(report:ApplyReport)=>void;
 }
 const ENUMS:Record<string,string[]>={ProgressMode:['A to B','B to A','A to B to A','B to A to B','Hold A','Hold B','Manual'],AlignmentMode:['Clip Start','Clip End','Entire Clip'],EasingMode:['Linear','Ease In','Ease Out','Ease In/Out','Custom Bezier','Spring','Bounce']};
 const displayNumber=(value:number)=>String(Number(value.toFixed(6)));
 export class InspectorView {
-  private lastPreset:StateMotionPreset|null=null;
-  private repository:PresetRepository|null=null;
   private generation=0;
   private stopPreview?:()=>void;
   private stopWatch?:()=>void;
@@ -51,15 +45,14 @@ export class InspectorView {
   }
   private clipboard?:ParameterValues;
   private instanceChoices=new Map<string,string>();
-  private include=new Set<string>(groups);
+  private readonly copyGroups=['transform','crop','stroke','shadow'];
+  private include=new Set(this.copyGroups);
   private notice='';
   private expandedSections=new Map<string,boolean>();
   private section(title:string,content:HTMLElement[],defaultOpen=false):HTMLElement{
     return accordion(title,content,this.expandedSections.get(title)??defaultOpen,open=>this.expandedSections.set(title,open));
   }
   constructor(private adapter:PremiereAdapter,private options:InspectorOptions={}){}
-  setLastPreset(p:StateMotionPreset|null){this.lastPreset=p;}
-  setRepository(repo:PresetRepository){this.repository=repo;}
   async render(container:HTMLElement):Promise<void>{
     this.dispose();
     const generation=++this.generation;clear(container);container.classList.remove('sm-editor');
@@ -89,9 +82,6 @@ export class InspectorView {
       if(!detection.supported.length){
         const state=el('div');container.append(state);
         showState(state,'','No compatible effect',multiple.length?'Choose a compatible instance on a single selected clip.':detection.unsupported.length?'Apply a preset to selected video clips, or add the native effect first. Older incompatible effects are left unchanged.':'Select a video clip in the timeline. Preset browsing is available even with no selection.');
-        const monitor=livePreview(el('div'),()=>{});
-        this.stopPreview=monitor.stop;
-        container.append(monitor.panel);
         const retry=el('button',{text:'Refresh',class:'sm-btn secondary'});
         retry.addEventListener('click',()=>this.render(container));
         const emptyActions=el('div',{class:'sm-empty-actions'});
@@ -128,72 +118,36 @@ export class InspectorView {
     const refresh=el('button',{text:'Refresh','data-action':'refresh'});
     refresh.addEventListener('click',()=>this.render(container));
     const compatible=detection.supported.length;
-    const selected=compatible+detection.unsupported.length;
-    const heading=el('div',{class:'sm-edit-heading'},[
-      el('small',{class:'sm-editor-kicker',text:`${compatible} compatible video clip${compatible===1?'':'s'} · ${selected} selected`}),
-      el('strong',{text:'State editor'}),
-      el('small',{class:'sm-editor-scope',text:compatible>1?'Canvas and values edit the first clip. State actions apply to compatible selection.':'Editing a compatible StateMotion effect.'}),
-    ]);
-    container.append(el('div',{class:'sm-edit-head','data-multi':String(compatible>1)},[heading,refresh]));
+    if(compatible>1)container.append(el('small',{class:'sm-editor-scope',text:'Parameter edits affect the first clip. Reset and paste affect all '+compatible+' compatible clips.'}));
     if(detection.unsupported.length)container.append(el('p',{class:'sm-warn',text:`${detection.unsupported.length} selected video clip(s) are unavailable or incompatible; batch state actions skip them.`}));
     const tools=el('div',{class:'sm-tools'});
-    const preview=statePreview(snapshot,async(patch)=>{
-      await write(patch,()=>preview.refresh());
-      for(const id of Object.keys(patch))syncInputs.get(id)?.();
-    });
-    const monitor=livePreview(preview.panel,()=>{preview.cancelGesture();preview.pause();});
-    this.stopPreview=()=>{monitor.stop();preview.dispose();};
-    const syncInputs=new Map<string,()=>void>();
+    const preview=statePreview(snapshot);
+    const monitor=el('div',{class:'sm-monitor'},[
+      el('div',{class:'sm-preview-title'},[el('strong',{text:'Preview'}),refresh]),preview.panel,
+    ]);
+    this.stopPreview=preview.dispose;
     const status=new OperationStatus(container);
     status.element.textContent=this.notice?'Last Inspector operation — '+this.notice:'';
-    container.append(el('div',{class:'sm-edit-feedback'},[
-      el('small',{class:'sm-hint',text:'Choose A or B, then drag using Move, Scale, Rotate or Anchor. The sample is illustrative; check the Program Monitor for actual footage.'}),
-      status.element,
-    ]));
+    container.append(status.element);
     const transfers=el('div',{class:'sm-transfers'});
     const split=el('input',{class:'sm-divider',type:'range',min:'28',max:'62',value:'43','aria-label':'Preview width'});
-    split.addEventListener('input',()=>{monitor.panel.style.flexBasis=split.value+'%';});
-    const bench=el('div',{class:'sm-workbench'},[el('div',{class:'sm-top-deck'},[monitor.panel,transfers]),split,tools]);
+    split.addEventListener('input',()=>{monitor.style.flexBasis=split.value+'%';});
+    const bench=el('div',{class:'sm-workbench'},[el('div',{class:'sm-top-deck'},[monitor,transfers]),split,tools]);
     container.append(bench);
     const reportResult=(report:ApplyReport)=>{
       this.notice=`${report.applied.length} updated, ${report.failed.length} failed, ${report.skipped.length} skipped.`;status.element.textContent=this.notice;
       this.options.onOperation?.(report);
     };
-    const actions=el('div',{class:'sm-actionbar'}),quick=el('div',{class:'sm-actionbar'});
-    const stateActions=el('div',{class:'sm-editor-quick'},[el('strong',{class:'sm-section-label',text:'State actions'}),quick]);
-    tools.append(stateActions);
-    const action=(label:string,id:string,run:()=>Promise<void>,parent=actions)=>{
-      const button=el('button',{class:'sm-btn secondary',text:label,'data-action':id});
-      button.addEventListener('click',()=>status.run(async()=>{if(generation!==this.generation)throw Error('View changed');await run();}));
-      parent.append(button);return button;
-    };
-    const apply=action('Apply last preset','apply',async()=>{if(this.lastPreset){reportResult(await this.adapter.applyPresetToSelection(this.lastPreset,detection.supported.map(c=>c.clipId),new Map(detection.supported.filter(c=>c.effectId).map(c=>[c.clipId,c.effectId!]))));if(generation===this.generation)await this.render(container);}});
-    apply.disabled=!this.lastPreset;
-    for(const [label,id] of [['Copy A → B','copy-a-b'],['Swap A/B','swap'],['Copy B → A','copy-b-a']] as const){
-      action(label,id,async()=>{
-        reportResult(await this.adapter.runSelectionAction(id,detection.supported));
-        if(generation===this.generation)await this.render(container);
-      },quick);
-    }
     const parameters=el('div',{class:'sm-parameters'},[el('strong',{text:'Parameters'})]);
     tools.append(parameters);
-    const reset=action('Reset All','reset',async()=>{
-      if(!await this.options.confirmReset?.()||generation!==this.generation){status.element.textContent='Reset canceled.';return;}
-      reportResult(await this.adapter.runSelectionAction('reset',detection.supported));if(generation===this.generation)await this.render(container);
-    },parameters);
+    const reset=el('button',{text:'Reset All','data-action':'reset'});
+    parameters.append(reset);
     reset.disabled=!this.options.confirmReset;
-    const remove=action('Remove effect','remove',async()=>{
-      if(!await this.options.confirmRemoval?.()||generation!==this.generation){status.element.textContent='Removal canceled.';return;}
-      reportResult(await this.adapter.runSelectionAction('remove',detection.supported));if(generation===this.generation)await this.render(container);
-    });remove.disabled=!this.options.confirmRemoval;
-    const capture=action('Capture preset','capture',async()=>{
-      const name=await this.options.promptName?.('My StateMotion preset');if(!name?.trim()||!this.repository||generation!==this.generation){status.element.textContent='Preset capture canceled.';return;}
-      const selected=await this.adapter.detectSelection(this.instanceChoices);if(!selected.supported.some(c=>c.clipId===clip.clipId&&c.effectId===clip.effectId))throw new Error('Selection changed');
-      const state=await this.adapter.readState(clip),contract=await this.adapter.getContract(clip);
-      if(generation!==this.generation)throw Error('View changed');
-      await this.repository.create({...buildUserPresetFromConfig(state,contract),name:name.trim()});
-      status.element.textContent='Preset saved to your library.';
-    });capture.disabled=!this.repository||!this.options.promptName;
+    reset.addEventListener('click',()=>status.run(async()=>{
+      if(!await this.options.confirmReset?.()||generation!==this.generation){status.element.textContent='Reset canceled.';return;}
+      reportResult(await this.adapter.runSelectionAction('reset',detection.supported));
+      if(generation===this.generation)await this.render(container);
+    }));
     const copyPanel=el('div',{class:'sm-compact'});
     const createButton=(parent:HTMLElement,text:string,id:string,run:()=>Promise<void>)=>{
       const button=el('button',{text,'data-action':id});
@@ -207,16 +161,17 @@ export class InspectorView {
     });
     copyPanel.append(held);
     const checks=el('div',{class:'sm-compact'},[el('small',{text:'Include'})]);
-    for(const key of groups){
+    for(const key of this.copyGroups){
       const check=el('input',{type:'checkbox','aria-label':'Include '+key});
       check.checked=this.include.has(key);
       check.addEventListener('change',()=>{if(check.checked)this.include.add(key);else this.include.delete(key);});
-      checks.append(el('label',{},[check,el('span',{text:key==='motionBlur'?'Blur':key})]));
+      checks.append(el('label',{},[check,el('span',{text:key})]));
     }
     const paste=el('div',{class:'sm-compact'},[el('small',{text:'Paste'})]);
     for(const route of routes)createButton(paste,route,'paste-'+route,async()=>{
       if(!this.clipboard){status.element.textContent='Copy settings first.';return;}
-      const values=transfer(this.clipboard,route,this.include);
+      const selected=route==='Transition'||route==='Anchor'?new Set([route.toLowerCase()]):this.include;
+      const values=transfer(this.clipboard,route,selected);
       if(!Object.keys(values).length){status.element.textContent='Include a group for this paste.';return;}
       reportResult(await this.adapter.paste(detection.supported,values));
       await this.render(container);
@@ -249,7 +204,7 @@ export class InspectorView {
       count.textContent=matches.length+' remaining';
     });
     if(clip.effectId)for(const button of batch.querySelectorAll('button'))button.disabled=true;
-    transferSections.push(this.section('Batch update',[batch,count]),this.section('Clip actions',[actions]));
+    transferSections.push(this.section('Batch update',[batch,count]));
     let syncCurve=()=>{};
 
     const write=async(values:Record<string,ParameterValue>,restore:()=>void,refreshAfter=false)=>status.run(async()=>{
@@ -257,7 +212,7 @@ export class InspectorView {
        if(generation!==this.generation)throw Error('View changed');
        await this.adapter.writeParameters(clip,values,{...snapshot});
        if(generation!==this.generation)return;
-       Object.assign(snapshot,values);preview.refresh();monitor.refresh();syncCurve();
+       Object.assign(snapshot,values);preview.refresh();syncCurve();
        this.notice='First clip parameters updated.';status.element.textContent=this.notice;
        this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});
        if(refreshAfter&&generation===this.generation)await this.render(container);
@@ -278,7 +233,6 @@ export class InspectorView {
           input.addEventListener('change',()=>{const number=Number(input.value);if(!input.value.trim()||!Number.isFinite(number)){input.value=displayNumber(point()[axis]*100);return;}
             return write({[id]:{...point(),[axis]:number/100}},()=>{input.value=displayNumber(point()[axis]*100);});});wrap.append(input);
         }
-        syncInputs.set(id,()=>{for(const axis of ['x','y'] as const)fields[axis].value=displayNumber(point()[axis]*100);});
         wrap.append(el('span',{text:'%'}));return wrap;
       }
       if(binding.nativeType==='POPUP'){
@@ -304,7 +258,6 @@ export class InspectorView {
         input.value=displayNumber(Number(value())*factor);
         if(slider)slider.value=input.value;
       };
-      syncInputs.set(id,restore);
       const commit=()=>{
         const number=Number(input.value);
         if(!input.value.trim()||!Number.isFinite(number)){restore();return;}

@@ -824,3 +824,15 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
 @media (min-width:440px) and (min-height:550px){
  .sm-top-deck {position:sticky;top:0;z-index:3;max-height:49vh;overflow-y:auto}
 }
+
+/* Manage playback is read-only. Parameter edits belong below the divider. */
+.sm-preview-title {display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}
+.sm-preview-title strong {color:#aaa;letter-spacing:.45px;text-transform:uppercase;font-size:10px}
+.sm-editor .sm-workbench .sm-preview-title button {width:auto;flex:none}
+.sm-editor .sm-preview-title button::before {content:'↻ ';color:#ccc}
+.sm-monitor .sm-stage {cursor:default}
+.sm-monitor .sm-playback-transport input {appearance:none;background:transparent}
+.sm-monitor .sm-playback-transport input::-webkit-slider-runnable-track {height:3px;background:#454545}
+.sm-monitor .sm-playback-transport input::-webkit-slider-thumb {-webkit-appearance:none;margin-top:-4px;background:#222;width:11px;height:11px;border:2px solid #bbb;border-radius:50%}
+.sm-monitor .sm-sample {gap:0}
+.sm-tools .sm-parameters {padding:5px 0}

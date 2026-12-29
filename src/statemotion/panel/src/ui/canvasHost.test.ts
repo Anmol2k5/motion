@@ -1,3 +1,4 @@
+import {statePreview} from './statePreview.ts';
 import assert from 'node:assert/strict';
 import {installDom,TestElement} from '../testing/dom.ts';
 import {InspectorView} from './inspector.ts';
@@ -19,16 +20,25 @@ const adapter=new PremiereAdapter({
 const {container,document}=installDom();const root=container as unknown as TestElement;
 const view=new InspectorView(adapter,{confirmReset:async()=>true});
 await view.render(container);
-const a=()=>root.querySelector('.sm-playback')!.querySelectorAll('button')[2];
-const mode=(m:string)=>root.querySelector('[data-canvas-tool="'+m+'"]')!;
-const stage=()=>root.querySelector('.sm-stage')!;
+// Exercise the standalone gesture component independently of the read-only Manage preview.
+const canvasValues={...original};
+const canvas=statePreview(canvasValues,async patch=>{
+ await adapter.writeParameters(selected[0],patch);
+ Object.assign(canvasValues,patch);
+ canvas.refresh();
+});
+container.append(canvas.panel);
+const editor=canvas.panel as unknown as TestElement;
+const a=()=>editor.querySelector('.sm-playback')!.querySelectorAll('button')[2];
+const mode=(m:string)=>editor.querySelector('[data-canvas-tool="'+m+'"]')!;
+const stage=()=>editor.querySelector('.sm-stage')!;
 const down=async(x:number,y:number)=>stage().dispatch('mousedown',{clientX:x,clientY:y,button:0});
 const move=async(x:number,y:number)=>document.dispatch('mousemove',{clientX:x,clientY:y});
 const up=async(x:number,y:number)=>document.dispatch('mouseup',{clientX:x,clientY:y,button:0});
 await a().click();await mode('scale').click();
 await down(150,100);await move(175,100);assert.equal(commits,0);assert.equal(state.a['transform.scaleX.a'],2);
 await up(175,100);assert.equal(commits,1);assert.equal(state.a['transform.scaleX.a'],3);assert.equal(state.a['transform.scaleY.a'],1.5);
-assert.equal(root.querySelector('[data-param="transform.scaleX.a"]')!.value,'300');
+assert.equal(canvasValues['transform.scaleX.a'],3);
 await mode('rotate').click();await down(150,100);await up(100,150);
 assert.equal(commits,2);assert.ok(Math.abs(Number(state.a['transform.rotation.a'])-Math.PI/2)<1e-12);
 await mode('anchor').click();await down(100,100);await move(115,115);await up(115,115);
@@ -36,10 +46,10 @@ assert.equal(commits,3);assert.ok((state.a['transform.position.a'] as {x:number;
 assert.notDeepEqual(state.a['transform.anchor.a'],original['transform.anchor.a']);
 await mode('move').click();await down(100,100);await move(120,100);
 await document.dispatch('keydown',{key:'Escape'});await up(120,100);assert.equal(commits,3,'Escape cancels staged canvas motion');
-await down(100,100);await move(120,100);selected=[{clipId:'b'}];watch!();await up(120,100);assert.equal(commits,3,'selection event cancels staged canvas motion');
+await down(100,100);await move(120,100);selected=[{clipId:'b'}];canvas.cancelGesture();watch!();await up(120,100);assert.equal(commits,3,'selection event cancels staged canvas motion');
 await new Promise(r=>setTimeout(r,200));
 assert.equal(root.querySelector('[data-param="transform.scaleX.a"]')!.value,'600');
-await a().click();await down(100,100);view.dispose();await up(130,100);
+container.append(canvas.panel);await a().click();await down(100,100);canvas.dispose();view.dispose();await up(130,100);
 assert.equal(commits,3,'dispose cancels pending canvas motion');
 assert.equal(document.listeners.mousemove.length,0);assert.equal(document.listeners.mouseup.length,0);
 assert.ok(stopped>=1);

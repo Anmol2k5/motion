@@ -58,7 +58,7 @@ await root.querySelector('.sm-card')!.click();assert.equal(applies,2,'new select
  assert.equal(root.querySelector('[data-action="edit-current-selection"]')!.disabled,false);
  await root.querySelector('[data-action="edit-current-selection"]')!.click();
  assert.equal(root.querySelector('[data-tab="inspector"]')!.getAttribute('aria-selected'),'true');
- assert.ok(root.querySelector('.sm-editor-quick'));
+ assert.ok(root.querySelector('.sm-preview-title'));
  // Empty state CTA explicitly returns to effect presets.
  currentSelection={supported:[],unsupported:[]};
  await root.querySelector('[data-action="refresh-selection-context"]')!.click();

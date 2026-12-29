@@ -47,63 +47,24 @@ card.click();await wait(80);if(components.length!==1)throw Error('Apply did not 
 document.querySelector('[data-tab="inspector"]').click();await wait(80);const scale=document.querySelector('[data-param="transform.scaleX.a"]');if(!scale)throw Error('Inspector missing');scale.value='125.5';scale.dispatchEvent(new Event('change'));await wait(80);
 if(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.a')]!==125.49999999999999&&Math.abs(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.a')]-125.5)>1e-8)throw Error('Canonical edit did not reach host seam');
 if(!document.querySelector('.sm-curve-path'))throw Error('Curve SVG absent');
-const live=document.querySelector('[data-action="live"]'),image=document.querySelector('.sm-live-image');
-live.click();
-async function waitForFrame(previous){
- for(let i=0;i<100;i++){
-  if(image.src&&image.src!==previous&&image.complete&&image.naturalWidth===640)return image.src;
-  await wait(20);
- }
- throw Error('Live frame unavailable');
-}
-const firstFrame=await waitForFrame('');
-position=1;
-await waitForFrame(firstFrame);
-if(tempFrames.entries.size)throw Error('Uncollected temporary frames');
 const overshoot=document.querySelector('[aria-label="Overshoot percent"]');
-const beforeOvershoot=frameCount;
-overshoot.value='25';overshoot.dispatchEvent(new Event('change'));
-for(let i=0;i<100&&frameCount===beforeOvershoot;i++)await wait(20);
-if(components[0].values[bindings.findIndex(b=>b.logicalId==='transition.overshoot')]!==25||frameCount<=beforeOvershoot)throw Error('Live preview did not refresh after overshoot');
-live.click();
-const stage=document.querySelector('.sm-stage');
-const initialTransform=stage.querySelector('.sm-subject').getAttribute('transform');
-const transport=document.querySelectorAll('.sm-playback button');
-transport[3].click();
-if(stage.querySelector('.sm-subject').getAttribute('transform')===initialTransform)throw Error('Preview did not change states');
-// Canvas scaling/rotation and cancellation reach the same actual adapter/host seam.
-const stateA=transport[2];stateA.click();
-const stageRect=stage.getBoundingClientRect(),fit=Math.min(stageRect.width/320,stageRect.height/180);
-const nativeIndex=id=>bindings.findIndex(b=>b.logicalId===id);
-const point=components[0].values[nativeIndex('transform.position.a')];
-const px=stageRect.x+(stageRect.width-320*fit)/2+point.x/100*320*fit;
-const py=stageRect.y+(stageRect.height-180*fit)/2+point.y/100*180*fit;
-const dispatch=(target,type,x,y)=>{const e=new MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y});target.dispatchEvent(e);return e};
-const oldX=components[0].values[nativeIndex('transform.scaleX.a')],oldY=components[0].values[nativeIndex('transform.scaleY.a')],beforeScale=commits;
-document.querySelector('[data-canvas-tool="scale"]').click();
-const scaleStart=dispatch(stage,'mousedown',px+30*fit,py);dispatch(document,'mousemove',px+45*fit,py);
-if(commits!==beforeScale)throw Error('Preview committed before mouseup');
-const scaleEnd=dispatch(document,'mouseup',px+45*fit,py);await wait(100);
-// MouseEvent may quantize CSS coordinates to integers. Derive expected geometry
-// from the actual DOM events, not an impossible fractional click.
-const factor=Math.hypot(scaleEnd.clientX-px,scaleEnd.clientY-py)/Math.hypot(scaleStart.clientX-px,scaleStart.clientY-py);
-if(Math.abs(components[0].values[nativeIndex('transform.scaleX.a')]-oldX*factor)>1e-5||Math.abs(components[0].values[nativeIndex('transform.scaleY.a')]-oldY*factor)>1e-5||commits!==beforeScale+1)throw Error('Canvas scaling failed');
-const oldRotation=components[0].values[nativeIndex('transform.rotation.a')];
-document.querySelector('[data-canvas-tool="rotate"]').click();
-const rotateStart=dispatch(stage,'mousedown',px+30*fit,py);
-const rotateEnd=dispatch(document,'mouseup',px,py+30*fit);await wait(100);
-const rad=Math.atan2(rotateEnd.clientY-py,rotateEnd.clientX-px)-Math.atan2(rotateStart.clientY-py,rotateStart.clientX-px);
-const degrees=Math.atan2(Math.sin(rad),Math.cos(rad))*180/Math.PI;
-if(Math.abs(components[0].values[nativeIndex('transform.rotation.a')]-oldRotation-degrees)>1e-5)throw Error('Canvas rotation failed');
-const oldPos=components[0].values[nativeIndex('transform.position.a')];
-document.querySelector('[data-canvas-tool="move"]').click();
-dispatch(stage,'mousedown',px,py);dispatch(document,'mousemove',px+10*fit,py);
-document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));dispatch(document,'mouseup',px+10*fit,py);await wait(50);
-if(components[0].values[nativeIndex('transform.position.a')]!==oldPos)throw Error('Cancelled Canvas gesture reached host');
+overshoot.value='25';overshoot.dispatchEvent(new Event('change'));await wait(100);
+if(components[0].values[bindings.findIndex(b=>b.logicalId==='transition.overshoot')]!==25)throw Error('Overshoot did not reach host');
+const stage=document.querySelector('.sm-stage'), transport=document.querySelector('.sm-playback');
+if(document.querySelector('.sm-live,.sm-state-btn,.sm-canvas-tools,.sm-editor-quick')||transport.querySelectorAll('button').length!==2)throw Error('Unexpected preview controls');
+const beforePreview=commits;
+const play=transport.querySelector('button'), loop=transport.querySelectorAll('button')[1];
+loop.click();play.click();await wait(100);
+if(loop.getAttribute('aria-pressed')!=='true'||play.textContent!=='Pause')throw Error('Playback unavailable');
+play.click();
+const seek=transport.querySelector('input');
+seek.value='1000';seek.dispatchEvent(new Event('input'));
+if(!stage.querySelector('.sm-subject')||commits!==beforePreview||frameCount||tempFrames.entries.size)throw Error('Playback altered timeline or exported frames');
+const oldX=components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.a')];
 document.querySelector('[data-action="copy"]').click();await wait(80);
 if(!document.body.textContent.includes('Settings held'))throw Error('Could not copy state');
 document.querySelector('[data-action="paste-A → B"]').click();await wait(100);
-if(Math.abs(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.b')]-oldX*factor)>1e-5)throw Error('State paste failed');
+if(Math.abs(components[0].values[bindings.findIndex(b=>b.logicalId==='transform.scaleX.b')]-oldX)>1e-5)throw Error('State paste failed');
 document.querySelector('[data-tab="manage"]').click();await wait(80);if(!document.querySelector('[data-action="import"]'))throw Error('Manage did not render');
 document.querySelector('[data-tab="license"]').click();await wait(30);
 if(!document.body.textContent.includes('Native activation helper not connected')||document.querySelector('[data-license-action="activate"]'))throw Error('Unconfigured license view must not pretend to activate');
@@ -138,7 +99,7 @@ if(document.querySelector('[data-tab="timeline"]')){
  if(document.querySelectorAll('.sm-card').length!==105)throw Error('Original effect library missing after keyframe mode');
 }
 document.querySelector('[data-tab="inspector"]').click();await wait(80);
-const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: locked preset apply, canonical write, scale/rotation/stop gestures, sampled sequence, license availability, graph and keyframe review routing';result.dataset.status='passed';
+const result=document.getElementById('smoke-result');result.textContent='PASS fake-host browser: locked preset apply, canonical write, read-only transport, clipboard paste, license availability, graph and keyframe review routing';result.dataset.status='passed';
 }catch(error){document.getElementById('smoke-result').textContent='FAIL '+error.message}})();
 </script></body></html>`;
 const file=path.join(temp,'smoke.html');writeFileSync(file,html);

@@ -13,30 +13,21 @@ const scale=root.querySelector('[data-param="transform.scaleX.a"]')!;scale.value
 writeFails=true;scale.value='33';await scale.dispatch('change');assert.equal(scale.value,'125.5');assert.match(root.textContent,/could not|failed/i);
 readFails=true;await view.render(container);assert.match(root.textContent,/could not|unavailable|read/i);assert.equal(root.querySelectorAll('input').length,0);
 console.log('PASS complete inspector, canonical conversions, failed write rollback and read failure');
-readFails=false;writeFails=false;let captured:any;
-const captureView=new InspectorView(adapter as never,{promptName:async()=> 'My captured motion'});
-captureView.setRepository({create:async(p:any)=>{captured=p;}} as never);
-await captureView.render(container);await root.querySelector('[data-action="capture"]')!.click();
-assert.equal(captured.name,'My captured motion');assert.equal(captured.compatibleContract.bindingRevision,6);
-
-
- // A/B state actions must be visible directly, without opening a nested
- // Clip actions section. Advanced groups retain expanded/collapsed state
- // across re-reads, and declined actions are never reported as saved.
+readFails=false;writeFails=false;
  let operations=0;
  const quickView=new InspectorView({...adapter,runSelectionAction:async()=>{operations++;return {applied:['a'],failed:[],skipped:[],reasons:{}};}} as never,
-  {confirmReset:async()=>false,confirmRemoval:async()=>false});
+  {confirmReset:async()=>false});
  await quickView.render(container);
- const quick=root.querySelector('.sm-editor-quick')!;
- assert.ok(quick.querySelector('[data-action="copy-a-b"]'));
- assert.ok(quick.querySelector('[data-action="swap"]'));
- assert.ok(quick.querySelector('[data-action="copy-b-a"]'));
+ for(const selector of ['.sm-editor-quick','.sm-state-btn','.sm-canvas-tools','.sm-live','.sm-guide-toggle','[data-action="live"]']){
+  assert.equal(root.querySelectorAll(selector).length,0,selector+' should not be mounted');
+ }
+ assert.deepEqual(root.querySelector('.sm-monitor')!.querySelectorAll('button').map(b=>b.textContent),['Refresh','Play','Loop']);
  const workbench=root.querySelector('.sm-workbench')!,toolColumn=workbench.querySelector('.sm-tools')!;
- assert.equal(toolColumn.children[0],quick,'state actions precede numeric controls in the editing workbench');
+ assert.ok(toolColumn.children[0].classList.contains('sm-parameters'));
  assert.ok(toolColumn.querySelector('[data-param="transition.durationSeconds"]'),'timing is immediately accessible beside the canvas');
  assert.ok(toolColumn.querySelector('[data-param="transform.scaleX.a"]'),'transform is immediately accessible beside the canvas');
  assert.deepEqual(toolColumn.querySelectorAll('.sm-accordion-header').map(item=>item.textContent.replace(/^./,'').trim()),['Transition','Motion Blur','Transform','Crop & Mask','Stroke','Glow','Drop Shadow'],'all numeric controls are grouped under the preview');
- assert.deepEqual(workbench.querySelector('.sm-transfers')!.querySelectorAll('.sm-accordion-header').map(item=>item.textContent.replace(/^./,'').trim()),['Copy / Paste','Batch update','Clip actions'],'transfer controls sit alongside preview');
+ assert.deepEqual(workbench.querySelector('.sm-transfers')!.querySelectorAll('.sm-accordion-header').map(item=>item.textContent.replace(/^./,'').trim()),['Copy / Paste','Batch update'],'transfer controls sit alongside preview');
  assert.equal(root.querySelectorAll('.sm-state-parameters').length,2*new Set(BINDINGS.filter(b=>b.logicalId.endsWith('.a')).map(b=>b.logicalId.split('.')[0])).size);
  const transformHeader=()=>root.querySelectorAll('.sm-accordion-header').find(item=>item.textContent.includes('Transform'))!;
  assert.equal(transformHeader().getAttribute('aria-expanded'),'true');
@@ -45,12 +36,7 @@ assert.equal(captured.name,'My captured motion');assert.equal(captured.compatibl
  assert.equal(transformHeader().getAttribute('aria-expanded'),'false','editor view preferences retain across refresh');
  await root.querySelector('[data-action="reset"]')!.click();
  assert.equal(operations,0);assert.match(root.textContent,/Reset canceled/);
- await root.querySelector('[data-action="remove"]')!.click();
- assert.equal(operations,0);assert.match(root.textContent,/Removal canceled/);
- await root.querySelector('[data-action="copy-a-b"]')!.click();
- assert.equal(operations,1);assert.match(root.textContent,/1 updated/);
- console.log('PASS visible A/B actions, remembered sections and truthful cancellation feedback');
-
+ console.log('PASS compact preview, remembered sections and reset cancellation');
 state.parameters['transform.scaleX.a']=1.2;
 state.parameters['transform.scaleX.b']=0.75;
 await quickView.render(container);
