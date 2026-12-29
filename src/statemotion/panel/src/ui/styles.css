@@ -854,7 +854,13 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
 .sm-tools .sm-curve-heading {display:none}
 .sm-tools .sm-timing .sm-control-row .sm-select {flex:0 1 105px}
 .sm-tools .sm-timing .sm-control-label {flex:0 1 98px}
-.sm-tools .sm-timing .sm-field .sm-control-row {flex:0 1 auto;min-height:29px}
+.sm-tools .sm-timing .sm-field .sm-control-row {min-height:29px}
+@media(min-width:580px){
+ .sm-tools .sm-timing .sm-field .sm-control-row {flex:0 1 auto;flex-wrap:nowrap}
+ .sm-tools .sm-timing .sm-control-label {width:98px}
+ .sm-tools .sm-timing .sm-select {width:96px}
+ .sm-tools .sm-easing-grid .sm-timing {flex:0 1 280px}
+}
 .sm-tools .sm-compact {color:#ccc}
 @media(max-width:480px){
  .sm-tools .sm-transition-main .sm-control-row .sm-control-label {width:95px;flex-basis:95px}
