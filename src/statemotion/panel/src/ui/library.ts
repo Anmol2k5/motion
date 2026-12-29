@@ -1,18 +1,18 @@
 import {MotionPreview} from './motionPreview.ts';
 import {el,clear,svgFromString} from './components.ts';
 import {OperationStatus} from './operationStatus.ts';
-import {CATEGORIES} from '../starter/bundledPresets.ts';
 import {buildLibraryViewModel,type LibraryViewState} from '../domain/libraryModel.ts';
 import {FilterKind,SortKind} from '../domain/search.ts';
 import {canonicalDefault} from '../domain/parameterValues.ts';
 import {ProgressMode} from '../../../../../shared/generated/parameterIds.ts';
 import {supportsKeyframePreset} from '../domain/keyframeCompatibility.ts';
-import {renderPreviewSvg} from '../preview/previewCard.ts';
+import {renderPreviewSvg,renderTileSvg} from '../preview/previewCard.ts';
 import type {PresetRepository,LibraryModel} from '../domain/presetStorage.ts';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
 import type {ApplyReport} from '../host/premiereAdapter.ts';
 
 export interface LibraryCallbacks {
+ onCollection?:()=>Promise<void>;
  onCapture?:()=>Promise<boolean|void>;
  onChooseKeyframe?:(preset:StateMotionPreset)=>void|Promise<void>;
  onApply:(preset:StateMotionPreset,selectionClipIds?:string[])=>void|Promise<void|ApplyReport>;
@@ -53,6 +53,7 @@ export class LibraryView {
  private view:LibraryViewState={query:'',filter:FilterKind.All,sort:SortKind.AZ};
  private preview=new MotionPreview();
  private tileSize=102;
+ private resized=false;
  private keyframeMode=false;
  private filtersVisible=true;
  private selectedId?:string;
@@ -96,18 +97,19 @@ export class LibraryView {
     count?('Last check: '+count+' video '+(count===1?'clip':'clips')+'. Rechecked on apply.'):
     'No selected video clips at last check. Select a video clip before applying.';
   };
-  const search=el('input',{class:'sm-search',type:'search',value:this.view.query,'aria-label':'Search presets',placeholder:'Search presets (e.g. disappear)'});
+  const search=el('input',{class:'sm-search',type:'search',value:this.view.query,'aria-label':'Search presets',placeholder:'Search presets…'});
   const sort=el('select',{'aria-label':'Sort presets',class:'sm-select'});
   for(const [label,value] of [['A-Z',SortKind.AZ],['Newest',SortKind.Newest],['Recently used',SortKind.RecentlyUsed]])sort.append(el('option',{text:label,value}));sort.value=this.view.sort;
   let refreshId=0;
   let loaded:StateMotionPreset[]|undefined;
   const size=el('input',{type:'range',min:'78',max:'222',step:'8',value:String(this.tileSize),'aria-label':'Thumbnail size'});
+  if(this.resized)grid.setAttribute('data-sized','true');
   const sizeCard=(card:HTMLElement)=>{
    card.style.flexBasis=this.tileSize+'px';
-   card.style.maxWidth=(this.tileSize*1.5)+'px';
+   card.style.maxWidth=(this.tileSize*1.95)+'px';
   };
   size.addEventListener('input',()=>{
-   this.tileSize=Number(size.value);
+   this.tileSize=Number(size.value);this.resized=true;grid.setAttribute("data-sized","true");
    if(!this.listMode)for(const card of grid.querySelectorAll<HTMLElement>('.sm-card'))sizeCard(card);
   });
   const resetQuery=(query='')=>{
@@ -121,47 +123,77 @@ export class LibraryView {
     const source=loaded??await this.repo.list();if(generation!==this.generation||request!==refreshId)return;
     loaded=source;
     const modeAtRender=this.keyframeMode;
-    const all=modeAtRender?source.filter(supportsKeyframePreset):source;
+    const available=modeAtRender?source.filter(supportsKeyframePreset):source;
+    // Display folders only. The adapter always receives the unchanged original.
+    const folders:Record<string,string>={Camera:'Ken Burns',Screen:'Screen Recording',Titles:'Graphics',Custom:'Graphics',Layout:'Graphics',Focus:'Zooms',Slides:'Reveals',Entrances:'Graphics',Exits:'Graphics'};
+    const all=available.map(p=>p.presetId.startsWith('bundled-')&&Object.prototype.hasOwnProperty.call(folders,p.category)
+     ?{...p,category:folders[p.category],tags:[...p.tags,p.category]}:p);
     const lib=this.getLibrary();
     if((this.view.filter===FilterKind.Collection&&!lib.collections[this.view.collectionId??''])||
        (this.view.filter===FilterKind.Category&&!all.some(p=>p.category===this.view.category))){
      this.view={...this.view,filter:FilterKind.All,category:undefined,collectionId:undefined};
     }
-    const originals=new Map(all.map(p=>[p.presetId,p]));
-    const model=buildLibraryViewModel(all.map(p=>discoveryPreset(p,this.view.query)),lib,this.view,CATEGORIES);
-    const results=model.presets.map(p=>originals.get(p.presetId)!);
+    const originals=new Map(available.map(p=>[p.presetId,p]));
+    const model=buildLibraryViewModel(all.map(p=>discoveryPreset(p,this.view.query)),lib,this.view,[...new Set(all.map(p=>p.category))]);
+    const results=model.presets;
     total.textContent=results.length===all.length?all.length+' presets':results.length+' of '+all.length+' presets';
+    const titles:Partial<Record<FilterKind,string>>={
+     [FilterKind.All]:'All Presets',[FilterKind.User]:'User Presets',[FilterKind.Favorites]:'Favorites',
+     [FilterKind.Category]:this.view.category,[FilterKind.Collection]:lib.collections[this.view.collectionId??'']?.name
+    };
+    heading.textContent=titles[this.view.filter]??'All Presets';
+    resultCount.textContent=' · '+results.length;
     this.preview.stop();
     clear(grid);clear(chips);
+    grid.scrollTop=0;
     const chip=(text:string,filter:FilterKind,count:number,category?:string,collectionId?:string)=>{
      const active=this.view.filter===filter&&this.view.category===category&&this.view.collectionId===collectionId;
-     if(active)heading.textContent=text+' · '+results.length;
+
      const button=el('button',{class:'sm-chip','aria-pressed':String(active),'aria-label':text},[
       el('span',{text}),el('small',{text:String(count)}),
      ]);
      button.addEventListener('click',()=>{this.view={...this.view,filter,category,collectionId};return refresh();});chips.append(button);
     };
-    chips.append(el('div',{class:'sm-header',text:'Library'}));
-    chip('All Presets',FilterKind.All,all.length);
-    chip('Favorites',FilterKind.Favorites,all.filter(p=>model.favoriteIds.has(p.presetId)).length);
-    chip('User Presets',FilterKind.User,all.filter(p=>p.presetId.startsWith('user-')).length);
-    chips.append(el('div',{class:'sm-header',text:'Categories'}));
-    const counts=new Map<string,number>();
-    for(const p of all)counts.set(p.category,(counts.get(p.category)??0)+1);
-    for(const category of new Set([...CATEGORIES,...counts.keys()])){
-     if(counts.has(category))chip(category,FilterKind.Category,counts.get(category)!,category);
+    const section=(title:string)=>{
+     const header=el('div',{class:'sm-header'});
+     const fold=el('button',{text:title,'aria-expanded':String(!this.collapsed.has('rail:'+title))});
+     fold.addEventListener('click',()=>{
+      if(this.collapsed.has('rail:'+title))this.collapsed.delete('rail:'+title);else this.collapsed.add('rail:'+title);
+      return refresh();
+     });
+     header.append(fold);chips.append(header);
+     return header;
+    };
+    section('Library');
+    if(!this.collapsed.has('rail:Library')){
+     chip('All Presets',FilterKind.All,all.length);
+     chip('Favorites',FilterKind.Favorites,all.filter(p=>model.favoriteIds.has(p.presetId)).length);
+     chip('User Presets',FilterKind.User,all.filter(p=>p.presetId.startsWith('user-')).length);
     }
-    if(lib.collectionIds.length)chips.append(el('div',{class:'sm-header',text:'Collections'}));
-    for(const id of lib.collectionIds){
-     const collection=lib.collections[id];
-     if(!collection)continue;
-     chip(collection.name,FilterKind.Collection,collection.presetIds.filter(presetId=>originals.has(presetId)).length,undefined,id);
+    const collectionHeader=section('Collections');
+    if(this.cb.onCollection){
+     const add=el('button',{text:'+','aria-label':'New collection'});
+     add.addEventListener('click',()=>status.run(async()=>{await this.cb.onCollection!();this.collapsed.delete('rail:Collections');await refresh();}));
+     collectionHeader.append(add);
+    }
+    if(!this.collapsed.has('rail:Collections')){
+     const counts=new Map<string,number>();
+     for(const p of all)counts.set(p.category,(counts.get(p.category)??0)+1);
+     for(const category of [...counts.keys()].sort((a,b)=>a.localeCompare(b))){
+      if(counts.has(category))chip(category,FilterKind.Category,counts.get(category)!,category);
+     }
+
+     for(const id of lib.collectionIds){
+      const collection=lib.collections[id];
+      if(!collection)continue;
+      chip(collection.name,FilterKind.Collection,collection.presetIds.filter(presetId=>originals.has(presetId)).length,undefined,id);
+     }
     }
     const groups=new Map<string,StateMotionPreset[]>();
     for(const preset of results){
      // Search always reveals results, even if a matching section was collapsed.
      // Chronological sorts also stay global across categories.
-     const key=this.view.sort===SortKind.AZ&&!this.listMode&&!this.view.query.trim()?preset.category:'';
+     const key=this.view.sort===SortKind.AZ&&!this.listMode&&this.view.filter!==FilterKind.Category&&!this.view.query.trim()?preset.category:'';
      if(!groups.has(key))groups.set(key,[]);
      groups.get(key)!.push(preset);
     }
@@ -183,8 +215,9 @@ export class LibraryView {
       update();grid.append(section);
      }
      grid.append(items);
-     for(const preset of presets){
-      const svg=svgFromString(renderPreviewSvg(preset));
+     for(const display of presets){
+      const preset=originals.get(display.presetId)!;
+      const svg=svgFromString(this.listMode?renderPreviewSvg(preset):renderTileSvg(preset));
       const tile=el('div',{class:'sm-card-preview'},[svg]);
       const label=motionLabel(preset);
       const metadata=el('div',{class:'sm-card-meta'},[
@@ -219,7 +252,7 @@ export class LibraryView {
        });
       };
       card.addEventListener('click',apply);card.addEventListener('keydown',event=>{if(event.target===card&&(event.key==='Enter'||event.key===' ')){event.preventDefault();return apply();}});
-      const preview=this.preview.controls(svg,preset);
+      const preview=this.preview.controls(svg,preset,!this.listMode);
       const favorite=el('button',{class:'sm-fav',text:model.favoriteIds.has(preset.presetId)?'★':'☆','aria-label':'Favorite '+preset.name});
       favorite.addEventListener('click',event=>{event.stopPropagation();if(!current())return;return status.run(async()=>{await this.cb.onToggleFavorite(preset.presetId);await refresh();});});favorite.setAttribute('aria-pressed',String(model.favoriteIds.has(preset.presetId)));
       card.append(preview.controls,el('div',{class:'sm-card-actions'},[preview.button,favorite]));items.append(card);
@@ -246,8 +279,9 @@ export class LibraryView {
    }
   }));
   const toggle=el('button',{class:'sm-btn secondary',text:this.listMode?'Grid':'List','aria-label':'Toggle grid/list'});toggle.addEventListener('click',()=>{this.listMode=!this.listMode;toggle.textContent=this.listMode?'Grid':'List';return refresh();});
-  const sidebar=el('div',{class:'sm-sidebar'},[search,chips]);
-  const filters=el('button',{class:'sm-btn secondary',text:'Library','aria-expanded':String(this.filtersVisible),'aria-label':'Toggle library filters'});
+
+  const filters=el('button',{class:'sm-btn secondary',text:'◧','aria-expanded':String(this.filtersVisible),'aria-label':'Toggle library filters'});
+  const sidebar=el('div',{class:'sm-sidebar'},[el('div',{class:'sm-search-row'},[filters,search]),chips]);
   const browser=el('div',{class:'sm-browser'});
   const showFilters=()=>{
    chips.style.display=this.filtersVisible?'':'none';
@@ -261,6 +295,7 @@ export class LibraryView {
    const effect=el('button',{text:'StateMotion effect',class:'sm-mode-btn','aria-pressed':String(!this.keyframeMode),'data-mode':'effect'});
    const keys=el('button',{text:'Native keyframes',class:'sm-mode-btn','aria-pressed':String(this.keyframeMode),'data-mode':'keys'});
    const update=()=>{
+    browser.setAttribute("data-keyframes",String(this.keyframeMode));
     effect.setAttribute('aria-pressed',String(!this.keyframeMode));keys.setAttribute('aria-pressed',String(this.keyframeMode));
     selectionStrip.style.display=this.keyframeMode||this.cb.showSelectionStrip===false?'none':'';
     explanation.textContent=this.keyframeMode?'Compatible transform and opacity presets · Review on the Timeline tab before writing Premiere keyframes.':'Keyframe-free animation · Click a card to apply to selected video clips. Requires StateMotion effect.';
@@ -273,9 +308,11 @@ export class LibraryView {
   discover.addEventListener('click',()=>resetQuery('disappear'));
   const allPresets=el('button',{class:'sm-btn secondary sm-quick-action',type:'button','aria-label':'Clear filters and search',text:'Show all'});
   allPresets.addEventListener('click',()=>resetQuery());
-  const toolbar=el('div',{class:'sm-toolbar'},[heading,total,sort,toggle,filters,discover,allPresets]);
+  const resultCount=el('small',{class:'sm-match-count'});
+  const toolbar=el('div',{class:'sm-toolbar'},[heading,resultCount,sort]);
+  const options=el('div',{class:'sm-library-options'},[total,toggle,discover,allPresets]);
   if(this.cb.onCapture){
-   const capture=el('button',{class:'sm-btn secondary','data-action':'capture-preset',text:'+ New preset'});
+   const capture=el('button',{class:'sm-btn secondary','data-action':'capture-preset',text:'+ New Preset'});
    capture.addEventListener('click',()=>status.run(async()=>{
     if(generation!==this.generation)return;
     const result=await this.cb.onCapture!();
@@ -288,10 +325,10 @@ export class LibraryView {
    }));
    toolbar.append(capture);
   }
-  const footer=el('div',{class:'sm-size'},[el('small',{text:'Thumbnail size'}),size]);
+  const footer=el('div',{class:'sm-size'},[el('small',{text:'▦',title:'Thumbnail size'}),size]);
   browser.append(sidebar,el('div',{class:'sm-catalog'},[toolbar,selectionStrip,status.element,grid,footer]));
   if(this.cb.onChooseKeyframe)container.append(modeBar);
-  container.append(browser);showFilters();
+  container.append(options,browser);showFilters();
   await refresh();
   for(const warning of this.repo.getWarnings?.()??[])container.append(el('p',{class:'sm-warn',text:warning}));
  }

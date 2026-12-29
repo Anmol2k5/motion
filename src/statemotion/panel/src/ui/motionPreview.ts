@@ -11,7 +11,7 @@ export class MotionPreview {
   this.cancel=undefined;
  }
 
- controls(svg:SVGElement,preset:StateMotionPreset) {
+ controls(svg:SVGElement,preset:StateMotionPreset,tile=false) {
   const button=el('button',{class:'sm-preview',type:'button',title:'Play schematic transform and opacity preview (not Premiere playback)'});
   const label=(playing:boolean)=>{
    button.textContent=playing?'\u25a0 Stop':'\u25b6 Preview';
@@ -49,7 +49,7 @@ export class MotionPreview {
    if(this.cancel!==stop){
     this.stop();
     this.cancel=stop;
-    sample=createMotionSample(preset);
+    sample=createMotionSample(preset,tile);
     label(true);
     endpoints.setAttribute('opacity','0');
    }

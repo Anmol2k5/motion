@@ -35,7 +35,8 @@ assert.equal(captured.name,'My captured motion');assert.equal(captured.compatibl
  assert.equal(toolColumn.children[0],quick,'state actions precede numeric controls in the editing workbench');
  assert.ok(toolColumn.querySelector('[data-param="transition.durationSeconds"]'),'timing is immediately accessible beside the canvas');
  assert.ok(toolColumn.querySelector('[data-param="transform.scaleX.a"]'),'transform is immediately accessible beside the canvas');
- assert.deepEqual(toolColumn.querySelectorAll('.sm-accordion-header').map(item=>item.textContent.replace(/^./,'').trim()),['Transition','Transform','Copy / Paste','Batch update','Clip actions'],'primary numeric controls precede transfer and clip actions');
+ assert.deepEqual(toolColumn.querySelectorAll('.sm-accordion-header').map(item=>item.textContent.replace(/^./,'').trim()),['Transition','Motion Blur','Transform','Crop & Mask','Stroke','Glow','Drop Shadow'],'all numeric controls are grouped under the preview');
+ assert.deepEqual(workbench.querySelector('.sm-transfers')!.querySelectorAll('.sm-accordion-header').map(item=>item.textContent.replace(/^./,'').trim()),['Copy / Paste','Batch update','Clip actions'],'transfer controls sit alongside preview');
  assert.equal(root.querySelectorAll('.sm-state-parameters').length,2*new Set(BINDINGS.filter(b=>b.logicalId.endsWith('.a')).map(b=>b.logicalId.split('.')[0])).size);
  const transformHeader=()=>root.querySelectorAll('.sm-accordion-header').find(item=>item.textContent.includes('Transform'))!;
  assert.equal(transformHeader().getAttribute('aria-expanded'),'true');
@@ -49,3 +50,18 @@ assert.equal(captured.name,'My captured motion');assert.equal(captured.compatibl
  await root.querySelector('[data-action="copy-a-b"]')!.click();
  assert.equal(operations,1);assert.match(root.textContent,/1 updated/);
  console.log('PASS visible A/B actions, remembered sections and truthful cancellation feedback');
+
+state.parameters['transform.scaleX.a']=1.2;
+state.parameters['transform.scaleX.b']=0.75;
+await quickView.render(container);
+const scaleRoutes=()=>root.querySelectorAll('[data-pair="transform.scaleX.a"]');
+assert.equal(scaleRoutes().length,3);
+await scaleRoutes()[0].click();
+assert.deepEqual(writes.at(-1),{'transform.scaleX.b':1.2});
+await scaleRoutes()[1].click();
+assert.deepEqual(writes.at(-1),{'transform.scaleX.a':0.75,'transform.scaleX.b':1.2});
+await scaleRoutes()[2].click();
+assert.deepEqual(writes.at(-1),{'transform.scaleX.a':0.75});
+await root.querySelector('[data-default="transform.scaleX.a"]')!.click();
+assert.deepEqual(writes.at(-1),{'transform.scaleX.a':1});
+console.log('PASS per-property A/B transfer, swap and canonical reset');

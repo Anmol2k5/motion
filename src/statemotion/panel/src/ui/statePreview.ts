@@ -21,14 +21,13 @@ const shortcuts='Arrow keys adjust. Alt for fine steps, Shift for larger steps.'
 function createScene(main:boolean,label:string){
  const id='sm-scene-'+(++sceneSerial);
  const svg=svgFromString(`<svg viewBox="0 0 320 180" class="${main?'sm-stage':'sm-state-thumb'}" role="img" aria-label="${label}" ${main?'tabindex="0"':'aria-hidden="true"'}>
-  <defs><linearGradient id="${id}-sky" x2="1" y2="1"><stop stop-color="#4431bc"/><stop offset="1" stop-color="#ee6b9d"/></linearGradient>
+  <defs><linearGradient id="${id}-sky" x2="0" y2="1"><stop stop-color="#481080"/><stop offset="1" stop-color="#c448cf"/></linearGradient>
   <linearGradient class="sm-paint" id="${id}-paint"><stop class="sm-from" offset="0"/><stop class="sm-to" offset="1"/></linearGradient>
   <clipPath id="${id}-mask"><rect class="sm-mask"/></clipPath></defs>
   <g class="sm-subject"><g clip-path="url(#${id}-mask)">
    <rect width="320" height="180" fill="url(#${id}-sky)"/>
-   <circle cx="223" cy="56" r="29" fill="#ffe2a4"/>
-   <path d="M0 138 L105 47 L240 180 H0" fill="#8370ed"/>
-   <path d="M0 174 L98 99 L154 141 L254 75 L320 126 V180 H0" fill="#282161"/>
+   <circle cx="160" cy="67" r="33" fill="#fff7ff"/>
+   <path d="M99 180V164a61 61 0 0 1 122 0V180Z" fill="#fff7ff"/>
   </g><rect class="sm-border" fill="none"/></g>
   ${main?`<g class="sm-guides" pointer-events="none" visibility="hidden">
    <line class="sm-endpoint-path" stroke="#cecad9" stroke-width="1.2" stroke-dasharray="4 3" opacity=".8"/>
@@ -142,6 +141,7 @@ export function statePreview(values:ParameterValues,commit:(patch:ParameterValue
   }
   slider.value=String(Math.round(1000*fraction));
   time.textContent=(side===undefined?(fraction*durationSeconds()).toFixed(2)+' s / '+durationSeconds().toFixed(2)+' s':'Endpoint '+(side===0?'A':'B'));
+  panel.setAttribute('data-editing',String(side!==undefined));
   mode.textContent=side===undefined?'Preview':'Editing State '+(side===0?'A':'B');
   svg.setAttribute('data-stage-mode',side===undefined?'preview':side===0?'A':'B');
   svg.setAttribute('data-stage-tool',tool);

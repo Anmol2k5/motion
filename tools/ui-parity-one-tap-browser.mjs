@@ -78,6 +78,32 @@ try {
   return result.result.value;
  };
  const shot=async name=>{const png=Buffer.from((await cmd('Page.captureScreenshot',{format:'png'},sessionId)).data,'base64');writeFileSync(path.join(out,name),png);evidence.screenshots.push({name,sha256:hash(png)});};
+ for(const [width,height] of [[454,412],[660,604]]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false},sessionId);
+  await evaluate(`
+   await until(()=>document.querySelectorAll('.sm-card').length===105);
+   check(document.querySelectorAll('.sm-tab[data-primary=true]').length===2,'Primary tab count');
+   check(document.querySelectorAll('.sm-tab[data-primary=false]').length===5,'Secondary views');
+   document.querySelector('.sm-menu').click();
+   check(document.querySelector('[data-tab=license]').getBoundingClientRect().width>0,'Menu did not open');
+   document.querySelector('.sm-menu').click();await wait(80);return true;`);
+  await shot('presets-'+width+'.png');
+  evidence.checks.push(await evaluate(`
+   document.querySelector('[aria-label="Picture in Picture"]').click();
+   await until(()=>document.querySelectorAll('.sm-card').length===16);
+   const rect=s=>document.querySelector(s).getBoundingClientRect();
+   const views=[...document.querySelectorAll('.sm-tab')].filter(t=>t.getBoundingClientRect().width).length;
+   const tiles=[...document.querySelectorAll('.sm-card-preview')].map(n=>n.getBoundingClientRect());
+   check(views===2&&tiles[0].top===tiles[1].top&&tiles[2].top>tiles[0].top,'Dock must show two tabs and two columns');
+   check(rect('.sm-size').bottom<=innerHeight+1,'Slider clipped');
+   const title=document.querySelector('.sm-current');
+   check(title.scrollWidth<=title.clientWidth+1,'PIP label truncated');
+   check(rect('.sm-match-count').right<=rect('.sm-select').left,'Heading overflow');
+   return {name:'Two-column PIP dock',width:innerWidth,pass:true,tile:tiles[0].width};`));
+  await shot('pip-'+width+'.png');
+  await evaluate("document.querySelector('[aria-label=\"All Presets\"]').click();await until(()=>document.querySelectorAll('.sm-card').length===105);return true;");
+ }
+ await cmd('Emulation.setDeviceMetricsOverride',{width:360,height:820,deviceScaleFactor:1,mobile:false},sessionId);
  evidence.checks.push(await evaluate(`
   await until(()=>document.querySelectorAll('.sm-card').length===105);
   check(document.querySelector('#app').scrollWidth<=innerWidth+1,'360px root overflow');
@@ -144,7 +170,13 @@ try {
   check(qa.stats.commits===2,'Changing preview endpoint or guide toggles wrote to host');
   return {name:'Independent A/B thumbnails and endpoint previews; zero-opacity editable guides; toggle safe; schematic labelled; no host write',pass:true};
  `));
+ await evaluate("document.querySelector('.sm-guide-toggle').click();await wait(75);return true;");
+ await shot("manage-660.png");
+ await evaluate("document.querySelector('.sm-guide-toggle').click();await wait(75);return true;");
  await shot('state-b-edit-660.png');
+ await cmd('Emulation.setDeviceMetricsOverride',{width:454,height:412,deviceScaleFactor:1,mobile:false},sessionId);
+ await evaluate("await wait(80);check(document.querySelector('.sm-monitor').getBoundingClientRect().right<=document.querySelector('.sm-transfers').getBoundingClientRect().left,'Transfer tools overlap');return true;");
+ await shot('manage-454.png');
  for(const scale of [1,1.25,1.5,2]){
   await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:820,deviceScaleFactor:scale,mobile:false},sessionId);
   evidence.checks.push(await evaluate(`

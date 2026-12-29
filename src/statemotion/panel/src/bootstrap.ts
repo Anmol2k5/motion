@@ -1,3 +1,5 @@
+import {createCollection} from './domain/collections.ts';
+import {newId as collectionId} from './domain/ids.ts';
 import {el,clear} from './ui/components.ts';
 import {ViewRouter} from './ui/routing.ts';
 import {LibraryView} from './ui/library.ts';
@@ -87,6 +89,7 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
   diagnostic.lastErrorCode=report.failed.length?'OperationFailed':report.warning?'StorageWriteFailed':null;
   if(!active)return;
   resultText.textContent='Last operation — '+diagnostic.lastOperation+(report.warning?' · '+report.warning:'');
+  globalResult.setAttribute('data-warning',String(!!report.warning));
   globalResult.setAttribute('data-state',report.failed.length?'failed':report.applied.length?'applied':'skipped');
   globalResult.style.display='';
   if(activeTab<2)void refreshContext();
@@ -113,6 +116,10 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
   },
   getSelectionCount:async()=>{const selection=await adapter.detectSelection();return selection.supported.length+selection.unsupported.length;},
   showSelectionStrip:false,
+  onCollection:async()=>{
+   const name=await interaction.prompt('Collection name');
+   if(name?.trim())await repo.updateLibrary(lib=>createCollection(lib,collectionId('col'),name.trim()));
+  },
   getSelectionSnapshot:async()=>{
    const request=++contextRequest;
    try{
@@ -138,7 +145,13 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
  const diagnostics=new DiagnosticsView(()=>({...diagnostic}));
  const license=new LicenseCenterView(licenseController,message=>interaction.confirm(message));
  const tabBar=el('div',{class:'sm-tabs',role:'tablist','aria-label':'StateMotion views'}),views=el('div',{class:'sm-view'});
- app.append(header,el('div',{class:'sm-navigation'},[tabBar]),globalResult,views);
+ const menu=el('button',{class:'sm-menu',text:'☰','aria-label':'Panel options','aria-expanded':'false'});
+ const expand=(open:boolean)=>{
+  app.setAttribute('data-options',String(open));
+  menu.setAttribute('aria-expanded',String(open));
+ };
+ menu.addEventListener('click',()=>expand(menu.getAttribute('aria-expanded')!=='true'));
+ app.append(el('div',{class:'sm-navigation'},[tabBar,menu]),header,globalResult,views);
  const router=new ViewRouter(views,()=>{diagnostic.lastErrorCode='ViewLoadFailed';});
  const tabs:Array<{id:string;label:string;independent?:boolean;render:(target:HTMLElement)=>void|Promise<void>}>=[{id:'library',label:'Presets',independent:true,render:(target:HTMLElement)=>libraryView.render(target)},
   {id:'inspector',label:'Manage',render:(target:HTMLElement)=>inspector.render(target)},
@@ -160,6 +173,8 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
  const selectTab=async(index:number):Promise<void>=>{
   if(!active||!tabs[index])return;
   activeTab=index;
+  app.setAttribute('data-view',tabs[index].id);
+  expand(false);
   invalidateContext();
   inspector.dispose();libraryView.dispose();license.dispose();
   advancedEditor?.dispose();advancedEditor=undefined;nativeBake?.dispose();nativeBake=undefined;
@@ -180,7 +195,7 @@ export async function startPanel(app:HTMLElement,{repo,adapter,interaction,licen
  tabs.forEach((tab,index)=>{
   const button=el('button',{class:'sm-tab',role:'tab',id:'sm-tab-'+tab.id,'data-tab':tab.id,'data-primary':String(index<2),'aria-controls':'sm-panel-'+tab.id,text:tab.label});
   button.addEventListener('click',()=>selectTab(index));
-  button.addEventListener('keydown',event=>{let next=index;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;event.preventDefault();buttons[next].focus();return selectTab(next);});
+  button.addEventListener('keydown',event=>{let next=index;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;event.preventDefault();const pending=selectTab(next);buttons[next].focus();return pending;});
   buttons.push(button);tabBar.append(button);
  });
  refreshButton.addEventListener('click',async()=>{

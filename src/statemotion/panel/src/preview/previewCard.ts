@@ -162,7 +162,7 @@ export function createProgressSample(p:Pick<StateMotionPreset,"parameters">) {
  return (fraction:number)=>evaluateProgress({...timing,visibleElapsedSeconds:fraction*visibleDurationSeconds}).result.easedProgress;
 }
 
-export function createMotionSample(p:Pick<StateMotionPreset,"parameters">){
+export function createMotionSample(p:Pick<StateMotionPreset,"parameters">,tile=false){
  const progress=createProgressSample(p);
  const a=position(p,'a'),b=position(p,'b'),anchorA=anchor(p,'a'),anchorB=anchor(p,'b');
  const pair=(key:string)=>[number(p,'transform.'+key+'.a'),number(p,'transform.'+key+'.b')] as const;
@@ -170,10 +170,28 @@ export function createMotionSample(p:Pick<StateMotionPreset,"parameters">){
  return (fraction:number,endpoint?:0|1)=>{
   const t=endpoint??progress(fraction);
   const mix=(from:number,to:number)=>from+(to-from)*t;
-  const x=60+(mix(a.x,b.x)-.5)*60,y=45+(mix(a.y,b.y)-.5)*45;
+  const x=60+(mix(a.x,b.x)-.5)*(tile?120:60),y=45+(mix(a.y,b.y)-.5)*(tile?67.5:45);
   return {
    transform:`translate(${rounded(x)} ${rounded(y)}) rotate(${rounded(mix(...angle)*180/Math.PI)}) scale(${rounded(mix(...sx))} ${rounded(mix(...sy))})${shift((.5-mix(anchorA.x,anchorB.x))*34,(.5-mix(anchorA.y,anchorB.y))*34)}`,
    opacity:Math.max(0,Math.min(1,mix(...alpha))),
   };
  };
+}
+
+// Compact grid shows a single illustrative pose. List mode keeps the annotated
+// diagram and scrub controls. Both sample the same progress engine.
+export function renderTileSvg(p:StateMotionPreset):string{
+ const pip=p.category==='Picture in Picture';
+ const id='tile-'+p.presetId.replace(/[^a-zA-Z0-9_-]/g,'-');
+ const {a,b}=traversal(p);
+ const pose=createMotionSample(p,true)(0,pip||b.alpha>=a.alpha?1:0);
+ const tint='<linearGradient id="'+id+'-color" x2="0" y2="1"><stop stop-color="'+(pip?'#54209e':'#327efd')+'"/><stop offset="1" stop-color="'+(pip?'#ba44d4':'#16338b')+'"/></linearGradient>';
+ const frame=pip
+  ?'<rect x="-32" y="-32" width="64" height="64" rx="'+(number(p,'crop.cornerRadius.b')>.5?32:12)+'" fill="url(#'+id+'-color)"/><circle cy="-7" r="14" fill="#fff7ff"/><path fill="#fff7ff" d="M-22 23Q0 -8 22 23Q0 40 -22 23"/>'
+  :'<g transform="scale(1.52)"><rect x="-16" y="-16" width="32" height="32" rx="8" fill="#122343"/><path d="M-9 6L-4 -6 2 6 8 -6" stroke="url(#'+id+'-color)" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>';
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 11.25 120 67.5" role="img" aria-label="'+escapeXml(p.name+' · '+describePresetMotion(p))+'">'+
+ '<defs>'+tint+'<pattern id="'+id+'-check" patternUnits="userSpaceOnUse" width="8" height="8"><rect width="8" height="8" fill="#272727"/><path d="M0 0H4V4H0ZM4 4H8V8H4Z" fill="#242424"/></pattern></defs>'+
+ '<rect y="11.25" width="120" height="67.5" fill="url(#'+id+'-check)"/>'+
+ '<g class="sm-endpoints" transform="'+pose.transform+'" opacity="1"><g opacity="'+pose.opacity+'">'+frame+'</g></g>'+
+ '<g class="sm-motion" opacity="0">'+frame+'</g><rect class="sm-playhead" y="78" width="0" height=".75" fill="#aaa"/></svg>';
 }

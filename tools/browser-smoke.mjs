@@ -161,10 +161,19 @@ try{
  let sequence=0;const pending=new Map();
  socket.addEventListener('message',event=>{const message=JSON.parse(event.data);if(message.id){const waiter=pending.get(message.id);if(waiter){pending.delete(message.id);message.error?waiter.reject(Error(message.error.message)):waiter.resolve(message.result);}}});
  const command=(method,params={},sessionId)=>new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));});
- const {targetId}=await command('Target.createTarget',{url:pageUrl});
+ const {targetId}=await command('Target.createTarget',{url:'about:blank'});
  const {sessionId}=await command('Target.attachToTarget',{targetId,flatten:true});
  await command('Emulation.setDeviceMetricsOverride',{width:420,height:900,deviceScaleFactor:1,mobile:false},sessionId);
  await command('Page.enable',{},sessionId);
+ // Wait for the fixture document before installing the asynchronous smoke
+ // poll. Otherwise Chromium may discard the initial blank JS context.
+ await command('Page.navigate',{url:pageUrl},sessionId);
+ for(let i=0;i<150;i++){
+  const page=await command('Runtime.evaluate',{expression:"!!document.getElementById('smoke-result')",returnByValue:true},sessionId);
+  if(page.result?.value)break;
+  if(i===149)throw Error('Smoke fixture did not load');
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
  const result=await command('Runtime.evaluate',{expression:`new Promise(resolve=>{const poll=()=>{const status=document.getElementById('smoke-result');if(status?.dataset.status==='passed'||status?.textContent.startsWith('FAIL'))resolve({status:status.dataset.status,text:status.textContent,html:document.documentElement.outerHTML});else setTimeout(poll,50)};poll();setTimeout(()=>resolve({status:'timeout',text:document.body?.textContent,html:document.documentElement.outerHTML}),10000)})`,awaitPromise:true,returnByValue:true},sessionId);
  const report=result.result?.value;writeFileSync(path.join(output,'dom.html'),report?.html??JSON.stringify(result));
  if(report?.status!=='passed')throw Error('Browser smoke failed: '+report?.text);
