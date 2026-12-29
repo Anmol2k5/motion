@@ -18,3 +18,34 @@ const captureView=new InspectorView(adapter as never,{promptName:async()=> 'My c
 captureView.setRepository({create:async(p:any)=>{captured=p;}} as never);
 await captureView.render(container);await root.querySelector('[data-action="capture"]')!.click();
 assert.equal(captured.name,'My captured motion');assert.equal(captured.compatibleContract.bindingRevision,6);
+
+
+ // A/B state actions must be visible directly, without opening a nested
+ // Clip actions section. Advanced groups retain expanded/collapsed state
+ // across re-reads, and declined actions are never reported as saved.
+ let operations=0;
+ const quickView=new InspectorView({...adapter,runSelectionAction:async()=>{operations++;return {applied:['a'],failed:[],skipped:[],reasons:{}};}} as never,
+  {confirmReset:async()=>false,confirmRemoval:async()=>false});
+ await quickView.render(container);
+ const quick=root.querySelector('.sm-editor-quick')!;
+ assert.ok(quick.querySelector('[data-action="copy-a-b"]'));
+ assert.ok(quick.querySelector('[data-action="swap"]'));
+ assert.ok(quick.querySelector('[data-action="copy-b-a"]'));
+ const workbench=root.querySelector('.sm-workbench')!,toolColumn=workbench.querySelector('.sm-tools')!;
+ assert.equal(toolColumn.children[0],quick,'state actions precede numeric controls in the editing workbench');
+ assert.ok(toolColumn.querySelector('[data-param="transition.durationSeconds"]'),'timing is immediately accessible beside the canvas');
+ assert.ok(toolColumn.querySelector('[data-param="transform.scaleX.a"]'),'transform is immediately accessible beside the canvas');
+ assert.deepEqual(toolColumn.querySelectorAll('.sm-accordion-header').map(item=>item.textContent.replace(/^./,'').trim()),['Transition','Transform','Copy / Paste','Batch update','Clip actions'],'primary numeric controls precede transfer and clip actions');
+ assert.equal(root.querySelectorAll('.sm-state-parameters').length,2*new Set(BINDINGS.filter(b=>b.logicalId.endsWith('.a')).map(b=>b.logicalId.split('.')[0])).size);
+ const transformHeader=()=>root.querySelectorAll('.sm-accordion-header').find(item=>item.textContent.includes('Transform'))!;
+ assert.equal(transformHeader().getAttribute('aria-expanded'),'true');
+ await transformHeader().click();
+ await root.querySelector('[data-action="refresh"]')!.click();
+ assert.equal(transformHeader().getAttribute('aria-expanded'),'false','editor view preferences retain across refresh');
+ await root.querySelector('[data-action="reset"]')!.click();
+ assert.equal(operations,0);assert.match(root.textContent,/Reset canceled/);
+ await root.querySelector('[data-action="remove"]')!.click();
+ assert.equal(operations,0);assert.match(root.textContent,/Removal canceled/);
+ await root.querySelector('[data-action="copy-a-b"]')!.click();
+ assert.equal(operations,1);assert.match(root.textContent,/1 updated/);
+ console.log('PASS visible A/B actions, remembered sections and truthful cancellation feedback');

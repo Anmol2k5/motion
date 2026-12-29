@@ -38,9 +38,9 @@ export function svgFromString(markup: string): SVGElement {
   return svg;
 }
 
-export function accordion(title: string, content: HTMLElement[], isOpen = false): HTMLElement {
+export function accordion(title: string, content: HTMLElement[], isOpen = false, onToggle?: (open:boolean)=>void): HTMLElement {
   const acc = el('div', { class: `sm-accordion ${isOpen ? 'open' : ''}` });
-  const icon = el('span', { class: 'sm-accordion-icon', text: '▸' });
+  const icon = el('span', { class: 'sm-accordion-icon', 'aria-hidden':'true', text: '▸' });
   const header = el('button', { type:'button', class: 'sm-accordion-header', 'aria-expanded':String(isOpen) }, [icon, el('span', { text: title })]);
   const body = el('div', { class: 'sm-accordion-content' }, content);
   
@@ -52,6 +52,7 @@ export function accordion(title: string, content: HTMLElement[], isOpen = false)
     } else {
       acc.classList.add('open');
     }
+    onToggle?.(!isCurrentlyOpen);
   });
 
   acc.append(header, body);

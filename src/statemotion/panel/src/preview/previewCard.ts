@@ -1,6 +1,7 @@
 // Original explanatory endpoint previews in canonical units.
 import {evaluateProgress} from "../../../progress/progressEngine.ts";
 import {canonicalDefault} from '../domain/parameterValues.ts';
+import {ProgressMode} from '../../../../../shared/generated/parameterIds.ts';
 import type {StateMotionPreset} from '../domain/presetSchema.ts';
 function number(p:Pick<StateMotionPreset,"parameters">,id:string):number{const value=p.parameters[id]??canonicalDefault(id);return typeof value==='number'&&Number.isFinite(value)?value:0;}
 function position(p:Pick<StateMotionPreset,"parameters">,state:'a'|'b'):{x:number;y:number}{const value=p.parameters['transform.position.'+state];return value&&typeof value==='object'?value:{x:.5,y:.5};}
@@ -8,43 +9,137 @@ const anchor=(p:Pick<StateMotionPreset,'parameters'>,state:'a'|'b')=>{
  const value=p.parameters['transform.anchor.'+state];return value&&typeof value==='object'?value:{x:.5,y:.5};
 };
 const rounded=(value:number)=>Number(value.toFixed(6));
-const shift=(x:number,y:number)=>x!==0||y!==0?` translate(${rounded(x)} ${rounded(y)})`:'';
-
-export function describePresetMotion(p:Pick<StateMotionPreset,"parameters">):string{
- const a=position(p,'a'),b=position(p,'b'),parts:string[]=[];
- if(a.x!==b.x||a.y!==b.y)parts.push('position change');
- const sx=number(p,'transform.scaleX.b'),sy=number(p,'transform.scaleY.b');
- if(sx!==1||sy!==1)parts.push(`scale ${sx.toFixed(2)}x/${sy.toFixed(2)}x`);
- const rotation=number(p,'transform.rotation.b')*180/Math.PI;
- if(rotation)parts.push(`rotate ${rounded(rotation)}°`);
- const opacityA=number(p,'transform.opacity.a'),opacityB=number(p,'transform.opacity.b');
- if(opacityA!==opacityB)parts.push(`opacity ${rounded(opacityA*100)}→${rounded(opacityB*100)}%`);
- return parts.join(', ')||'static';
+const shift=(x:number,y:number)=>x!==0||y!==0?' translate('+rounded(x)+' '+rounded(y)+')':'';
+type State='a'|'b';
+type PresetParameters=Pick<StateMotionPreset,'parameters'>;
+type Endpoint=ReturnType<typeof endpoint>;
+const clampOpacity=(value:number)=>Math.min(1,Math.max(0,value));
+const distinct=(a:number,b:number)=>Math.abs(a-b)>1e-6;
+function endpoint(p:PresetParameters,state:State){
+ const point=position(p,state),pivot=anchor(p,state),sx=number(p,'transform.scaleX.'+state),sy=number(p,'transform.scaleY.'+state);
+ const rotation=rounded(number(p,'transform.rotation.'+state)*180/Math.PI);
+ const width=34*Math.abs(sx),height=34*Math.abs(sy);
+ const x=rounded(60+(point.x-.5)*60),y=rounded(45+(point.y-.5)*45);
+ const flip=(sx<0||sy<0)?' scale('+(sx<0?-1:1)+' '+(sy<0?-1:1)+')':'';
+ const transform='translate('+x+' '+y+') rotate('+rotation+')'+flip+shift((.5-pivot.x)*width,(.5-pivot.y)*height);
+ return {state,x,y,sx,sy,width,height,rotation,pivot,transform,alpha:clampOpacity(number(p,'transform.opacity.'+state))};
 }
-function emblem(width:number,height:number,ghost=false){
- const shape=`<rect x="${-width/2}" y="${-height/2}" width="${width}" height="${height}" rx="${width*.23}" fill="${ghost?'none':'#241945'}" stroke="${ghost?'#938baa':'#593a96'}"/>`;
- if(ghost)return shape;
- return shape+`<g transform="scale(${width/34} ${height/34})">
-  <path d="M-9 -6 L-3 0 L-9 6" stroke="#b38aff" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
-  <path d="M1 -6 L7 0 L1 6" stroke="#59e0d4" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" fill="none"/></g>`;
+function compareGeometry(a:Endpoint,b:Endpoint){
+ return distinct(a.x,b.x)||distinct(a.y,b.y)||distinct(a.sx,b.sx)||distinct(a.sy,b.sy)||distinct(a.rotation,b.rotation)||distinct(a.pivot.x,b.pivot.x)||distinct(a.pivot.y,b.pivot.y);
+}
+function traversal(p:PresetParameters){
+ const a=endpoint(p,'a'),b=endpoint(p,'b'),mode=number(p,'transition.mode');
+ const reversed=mode===ProgressMode.BToA||mode===ProgressMode.BToAToB;
+ const repeat=mode===ProgressMode.AToBToA||mode===ProgressMode.BToAToB;
+ const automatic=mode===ProgressMode.AToB||mode===ProgressMode.BToA||repeat;
+ return {a,b,from:reversed?b:a,to:reversed?a:b,repeat,automatic};
+}
+const direction=(dx:number,dy:number)=>{
+ const horizontal=Math.abs(dx)>1e-6?(dx>0?'right':'left'):'';
+ const vertical=Math.abs(dy)>1e-6?(dy>0?'down':'up'):'';
+ return [vertical,horizontal].filter(Boolean).join('-');
+};
+export function describePresetMotion(p:PresetParameters):string{
+ const {from,to,automatic,repeat}=traversal(p),parts:string[]=[];
+ const heading=direction(to.x-from.x,to.y-from.y);
+ if(heading)parts.push('position '+heading);
+ if(distinct(from.sx,to.sx)||distinct(from.sy,to.sy))parts.push('scale '+from.sx.toFixed(2)+'x/'+from.sy.toFixed(2)+'x to '+to.sx.toFixed(2)+'x/'+to.sy.toFixed(2)+'x');
+ if(distinct(from.rotation,to.rotation))parts.push('rotate '+rounded(to.rotation-from.rotation)+' degrees');
+ if(distinct(from.alpha,to.alpha))parts.push('opacity '+rounded(from.alpha*100)+'% to '+rounded(to.alpha*100)+'%');
+ if(!parts.length)return 'no transform or opacity difference';
+ return (!automatic?'state A/B: ':'')+parts.join(', ')+(repeat?', return motion':'');
+}
+function emblem(width:number,height:number){
+ const shape='<rect x="'+(-width/2)+'" y="'+(-height/2)+'" width="'+width+'" height="'+height+'" rx="'+(width*.23)+'" fill="#241945" stroke="#593a96"/>';
+ return shape+'<g transform="scale('+(width/34)+' '+(height/34)+')">'+
+  '<path d="M-9 -6 L-3 0 L-9 6" stroke="#b38aff" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>'+
+  '<path d="M1 -6 L7 0 L1 6" stroke="#59e0d4" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" fill="none"/></g>';
+}
+function visibleEndpoint(e:Endpoint){
+ return '<g class="sm-schematic-state-'+e.state+'" transform="'+e.transform+'" opacity="'+e.alpha.toFixed(2)+'">'+emblem(e.width,e.height)+'</g>';
+}
+// Geometry remains visible as an explicitly schematic outline even when the
+// actual state is transparent. The solid artwork above uses the real alpha.
+function outline(e:Endpoint,changed:boolean){
+ const w=Math.max(2,e.width),h=Math.max(2,e.height),ghost=e.alpha<.12;
+ const color=e.state==='a'?'#b8a5f0':'#70d4cd',dashes=ghost||e.state==='a'?' stroke-dasharray="2.4 1.7"':'';
+ if(!changed&&!ghost)return '';
+ return '<g class="sm-state-outline sm-state-outline-'+e.state+'" data-opacity="'+e.alpha+'" data-hidden="'+String(ghost)+'" transform="'+e.transform+'" opacity="'+(ghost?'0.95':'0.7')+'">'+
+ '<rect x="'+rounded(-w/2)+'" y="'+rounded(-h/2)+'" width="'+rounded(w)+'" height="'+rounded(h)+'" rx="'+rounded(Math.min(w,h)*.08)+'" fill="none" stroke="'+color+'" stroke-width="1.15"'+dashes+'/></g>';
+}
+function pathPoint(x:number,y:number){return rounded(x)+' '+rounded(y);}
+function head(x:number,y:number,ux:number,uy:number,size:number){
+ return 'M'+pathPoint(x-ux*size-uy*size*.56,y-uy*size+ux*size*.56)+'L'+pathPoint(x,y)+'L'+pathPoint(x-ux*size+uy*size*.56,y-uy*size-ux*size*.56);
+}
+// Clip the direction segment to a margin within the visible schematic. The
+// actual source/destination outlines retain their unmodified geometry.
+function clippedSegment(a:Endpoint,b:Endpoint){
+ const dx=b.x-a.x,dy=b.y-a.y;let lo=0,hi=1;
+ for(const [p,q] of [[-dx,a.x-5],[dx,115-a.x],[-dy,a.y-16],[dy,74-a.y]]){
+  if(Math.abs(p)<1e-9){if(q<0)return;continue;}
+  const ratio=q/p;
+  if(p<0)lo=Math.max(lo,ratio);else hi=Math.min(hi,ratio);
+ }
+ if(lo>hi)return;
+ return {x1:a.x+dx*lo,y1:a.y+dy*lo,x2:a.x+dx*hi,y2:a.y+dy*hi};
+}
+function travelLine(from:Endpoint,to:Endpoint,repeat:boolean){
+ const dx=to.x-from.x,dy=to.y-from.y,d=Math.hypot(dx,dy),clip=clippedSegment(from,to);
+ if(d<.01||!clip)return '';
+ const {x1,y1,x2,y2}=clip,ux=dx/d,uy=dy/d,visibleDistance=Math.hypot(x2-x1,y2-y1);
+ const point=(t:number)=>({x:x1+(x2-x1)*t,y:y1+(y2-y1)*t});
+ const end=point(.76),start=point(.24);
+ const arrows=visibleDistance>=12?head(end.x,end.y,ux,uy,4)+(repeat?head(start.x,start.y,-ux,-uy,4):''):'';
+ return '<g class="sm-travel-line" fill="none" stroke="#89ded8" stroke-opacity=".85" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">'+
+ '<path stroke-dasharray="2 1.6" d="M'+pathPoint(x1,y1)+'L'+pathPoint(x2,y2)+'"/>'+(arrows?'<path d="'+arrows+'"/>':'')+'</g>';
+}
+const cueBackground=(x:number,y:number,w:number,h:number)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="#15151b" fill-opacity=".88" stroke="#4a4657" stroke-width=".6"/>';
+function directionCue(from:Endpoint,to:Endpoint,repeat:boolean){
+ const dx=to.x-from.x,dy=to.y-from.y,d=Math.hypot(dx,dy);
+ if(d<.01)return '';
+ const ux=dx/d,uy=dy/d,x1=106-ux*5.5,y1=24-uy*5.5,x2=106+ux*5.5,y2=24+uy*5.5;
+ return '<g class="sm-direction-cue" data-direction="'+direction(dx,dy)+'" data-repeat="'+String(repeat)+'">'+cueBackground(96,15,20,18)+
+ '<path fill="none" stroke="#91e8dd" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M'+pathPoint(x1,y1)+'L'+pathPoint(x2,y2)+head(x2,y2,ux,uy,4)+(repeat?head(x1,y1,-ux,-uy,4):'')+'"/></g>';
+}
+function opacityCue(from:Endpoint,to:Endpoint,repeat:boolean){
+ if(!distinct(from.alpha,to.alpha))return '';
+ const kind=to.alpha<from.alpha?'fade-out':'fade-in';
+ return '<g class="sm-opacity-cue" data-direction="'+kind+'" data-from="'+from.alpha+'" data-to="'+to.alpha+'">'+cueBackground(4,59,31,15)+
+ '<rect x="7" y="62" width="9" height="9" rx="1.3" fill="#bca7fa" fill-opacity="'+from.alpha+'" stroke="#bca7fa" stroke-width=".85"/>'+
+ '<rect x="23" y="62" width="9" height="9" rx="1.3" fill="#82ddd4" fill-opacity="'+to.alpha+'" stroke="#82ddd4" stroke-width=".85"/>'+
+ '<path d="M18 66.5h3l-1.5-1.5m1.5 1.5-1.5 1.5'+(repeat?' M18 66.5l1.5-1.5m-1.5 1.5 1.5 1.5':'')+'" stroke="#d8d4e4" fill="none" stroke-width=".8" stroke-linecap="round"/></g>';
+}
+function scaleCue(from:Endpoint,to:Endpoint){
+ if(!distinct(from.sx,to.sx)&&!distinct(from.sy,to.sy))return '';
+ const before=from.width*from.height,after=to.width*to.height;
+ const direction=distinct(before,after)?after>before?'grow':'shrink':'reshape';
+ const spread=direction==='grow'?'M10 24v-5h5m5 10h5v-5':direction==='shrink'?'M10 19h5v5m10 5h-5v-5':'M10 19v10m15-10v10M10 24h15';
+ return '<g class="sm-scale-cue" data-direction="'+direction+'" data-from="'+from.sx+','+from.sy+'" data-to="'+to.sx+','+to.sy+'">'+cueBackground(5,15,25,18)+
+ '<rect x="14" y="21" width="7" height="6" rx=".5" stroke="#bfaff1" fill="none" stroke-width=".85"/>'+
+ '<path d="'+spread+'" fill="none" stroke="#bfaff1" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></g>';
+}
+function rotationCue(from:Endpoint,to:Endpoint){
+ const delta=rounded(to.rotation-from.rotation);
+ if(!distinct(delta,0))return '';
+ const mirror=delta<0?' transform="translate(212 0) scale(-1 1)"':'';
+ return '<g class="sm-rotation-cue" data-delta-degrees="'+delta+'">'+cueBackground(96,58,20,16)+
+ '<path'+mirror+' d="M101 63a6 6 0 1 1 5 7m0 0 3-3m-3 3 4 1" fill="none" stroke="#e1bda7" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round"/></g>';
 }
 export function renderPreviewSvg(p:StateMotionPreset):string{
- const endpoint=(state:'a'|'b')=>{
-  const point=position(p,state),sx=number(p,'transform.scaleX.'+state),sy=number(p,'transform.scaleY.'+state);
-  const rotation=rounded(number(p,'transform.rotation.'+state)*180/Math.PI);
-  const pivot=anchor(p,state),width=34*Math.abs(sx),height=34*Math.abs(sy);
-  const flip=(sx<0||sy<0)?` scale(${sx<0?-1:1} ${sy<0?-1:1})`:'';
-  const ghost=state==='a'&&number(p,'transform.opacity.b')>.1;
-  const opacity=state==='a'?(ghost?.45:.85):Math.min(1,Math.max(0,number(p,'transform.opacity.b')));
-  return `<g transform="translate(${rounded(60+(point.x-.5)*60)} ${rounded(45+(point.y-.5)*45)}) rotate(${rotation})${flip}${shift((.5-pivot.x)*width,(.5-pivot.y)*height)}" opacity="${opacity.toFixed(2)}">${emblem(34*Math.abs(sx),34*Math.abs(sy),ghost)}</g>`;
- };
+ const {a,b,from,to,automatic,repeat}=traversal(p),changed=compareGeometry(a,b);
  const checkerId='sm-check-'+(p.presetId??p.name).replace(/[^a-zA-Z0-9_-]/g,'-');
- return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 11.25 120 67.5" role="img" aria-label="${escapeXml(p.name)}: schematic ${escapeXml(describePresetMotion(p))}">
- <defs><pattern id="${checkerId}" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="#24242a"/><path d="M0 0H5V5H0ZM5 5H10V10H5Z" fill="#2c2b33"/></pattern></defs>
- <rect x="0" y="11.25" width="120" height="67.5" fill="url(#${checkerId})"/>
- <g class="sm-endpoints">${endpoint('a')}${endpoint('b')}</g>
- <g class="sm-motion" opacity="0">${emblem(34,34)}</g>
- <rect class="sm-playhead" y="77" width="0" height="2" fill="#36C5D6"/></svg>`;
+ const labels=escapeXml(p.name)+': schematic '+escapeXml(describePresetMotion(p));
+ // Draw actual opacity first, semantic outlines second, and direction cues
+ // last. Everything inside sm-endpoints is hidden by the existing playback.
+ const staticArt=visibleEndpoint(from)+visibleEndpoint(to)+outline(a,changed)+outline(b,changed)+
+  (automatic?travelLine(from,to,repeat)+directionCue(from,to,repeat)+
+   opacityCue(from,to,repeat)+scaleCue(from,to)+rotationCue(from,to):'');
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 11.25 120 67.5" role="img" aria-label="'+labels+'">'+
+ '<defs><pattern id="'+checkerId+'" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="#24242a"/><path d="M0 0H5V5H0ZM5 5H10V10H5Z" fill="#2c2b33"/></pattern></defs>'+
+ '<rect x="0" y="11.25" width="120" height="67.5" fill="url(#'+checkerId+')"/>'+
+ '<g class="sm-endpoints">'+staticArt+'</g>'+
+ '<g class="sm-motion" opacity="0">'+emblem(34,34)+'</g>'+
+ '<rect class="sm-playhead" y="77" width="0" height="2" fill="#36C5D6"/></svg>';
 }
 function escapeXml(value:string):string{return value.replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]!));}
 

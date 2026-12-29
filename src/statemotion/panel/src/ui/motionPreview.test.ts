@@ -64,3 +64,26 @@ assert.equal(section.getAttribute('aria-expanded'),'true');
 await root.querySelector('[aria-label="Favorites"]')!.click();
 assert.match(root.textContent,/No presets match/);
 assert.match(root.textContent,/Favorites · 0/);
+
+// Verify the time readout tracks actual normalized sample duration, while
+// endpoint shortcuts display named states rather than ambiguous elapsed time.
+const {container:motionContainer}=installDom();
+const MotionPreviewClass=(await import('./motionPreview.ts')).MotionPreview;
+const {svgFromString}=await import('./components.ts');
+const {renderPreviewSvg}=await import('../preview/previewCard.ts');
+const slowPreset={...preset,parameters:{...preset.parameters,'transition.durationSeconds':3,'transition.delaySeconds':2}};
+const slowSvg=svgFromString(renderPreviewSvg(slowPreset));
+const preview=new MotionPreviewClass(),controls=preview.controls(slowSvg,slowPreset);
+motionContainer.append(slowSvg,controls.controls,controls.button);
+const transport=controls.controls as unknown as TestElement;
+const slider2=transport.querySelector('input')!;
+const timeLabel=transport.querySelector('.sm-preview-time')!;
+assert.match(timeLabel.textContent,/0.00s \/ 5.00s.*scaled/);
+slider2.value='50';await slider2.dispatch('input');
+assert.match(timeLabel.textContent,/2.50s \/ 5.00s.*scaled/);
+const [stateA,stateB]=transport.querySelectorAll('button');
+await stateB.click();assert.equal(timeLabel.textContent,'State B');assert.equal(stateB.getAttribute('aria-pressed'),'true');
+await stateA.click();assert.equal(timeLabel.textContent,'State A');assert.equal(stateB.getAttribute('aria-pressed'),'false');
+preview.stop();
+assert.equal(slider2.value,'0');assert.match(timeLabel.textContent,/0.00s/);
+console.log('PASS timing-aware schematic sample duration, explicit compression, endpoint and scrub readouts');

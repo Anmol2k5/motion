@@ -35,3 +35,20 @@ assert.equal(changes.length,prior);assert.deepEqual(editor.getCurve(),before);
 await root.querySelector('.curve-h-0-outgoing')!.dispatch('mousedown');
 editor.dispose();await document.dispatch('mouseup');assert.equal(changes.length,prior);assert.equal(root.children.length,0);
 console.log('PASS mounted graph editor: add/undo/redo, speed mode, saved curves, validated import and disposal');
+
+// The advanced graph's transport is a calculated local sample, not a host action.
+const {container:transportContainer}=installDom();
+const transportEditor=mountAdvancedCurveEditor(transportContainer,{});
+const transportRoot=transportContainer as unknown as TestElement;
+const scrub=transportRoot.querySelector('[aria-label="Scrub curve sample time"]')!;
+scrub.value='500';await scrub.dispatch('input');
+assert.match(scrub.getAttribute('aria-valuetext')!,/50.0% time/);
+assert.match(transportRoot.querySelector('.sm-curve-readout')!.textContent,/value 0.500/);
+assert.equal(transportRoot.querySelector('.sm-curve-playhead')!.getAttribute('x1'),'160');
+const play=transportRoot.querySelector('[data-action="curve-play"]')!;
+await play.click();assert.equal(play.textContent,'Pause');assert.equal(play.getAttribute('aria-pressed'),'true');
+await play.click();assert.equal(play.textContent,'Play');assert.equal(play.getAttribute('aria-pressed'),'false');
+await play.click();scrub.value='250';await scrub.dispatch('input');
+assert.equal(play.textContent,'Play');assert.match(scrub.getAttribute('aria-valuetext')!,/25.0%/);
+transportEditor.dispose();
+console.log('PASS advanced graph scrub, explicit playback, pause, readout and teardown');

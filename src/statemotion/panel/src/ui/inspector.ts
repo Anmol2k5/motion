@@ -14,6 +14,7 @@ import { buildUserPresetFromConfig, type ParameterValue, type StateMotionPreset,
 import type { PremiereAdapter, ApplyReport } from '../host/premiereAdapter.ts';
 import type { PresetRepository } from '../domain/presetStorage.ts';
 export interface InspectorOptions {
+  onBrowsePresets?:()=>void|Promise<void>;
   promptName?:(initial:string)=>Promise<string|null>;
   confirmRemoval?:()=>Promise<boolean>;
   confirmReset?:()=>Promise<boolean>;
@@ -52,12 +53,16 @@ export class InspectorView {
   private instanceChoices=new Map<string,string>();
   private include=new Set<string>(groups);
   private notice='';
+  private expandedSections=new Map<string,boolean>();
+  private section(title:string,content:HTMLElement[],defaultOpen=false):HTMLElement{
+    return accordion(title,content,this.expandedSections.get(title)??defaultOpen,open=>this.expandedSections.set(title,open));
+  }
   constructor(private adapter:PremiereAdapter,private options:InspectorOptions={}){}
   setLastPreset(p:StateMotionPreset|null){this.lastPreset=p;}
   setRepository(repo:PresetRepository){this.repository=repo;}
   async render(container:HTMLElement):Promise<void>{
     this.dispose();
-    const generation=++this.generation;clear(container);
+    const generation=++this.generation;clear(container);container.classList.remove('sm-editor');
     let detection,config:CanonicalStateMotionConfig;
     try{
       detection=await this.adapter.detectSelection(this.instanceChoices);
@@ -83,12 +88,19 @@ export class InspectorView {
       }
       if(!detection.supported.length){
         const state=el('div');container.append(state);
-        showState(state,'','No compatible effect',multiple.length?'Choose a compatible instance on a single selected clip.':detection.unsupported.length?'Add StateMotion to clips without an effect. Older effects are left unchanged.':'Select a video clip in the timeline.');
+        showState(state,'','No compatible effect',multiple.length?'Choose a compatible instance on a single selected clip.':detection.unsupported.length?'Apply a preset to selected video clips, or add the native effect first. Older incompatible effects are left unchanged.':'Select a video clip in the timeline. Preset browsing is available even with no selection.');
         const monitor=livePreview(el('div'),()=>{});
         this.stopPreview=monitor.stop;
         container.append(monitor.panel);
         const retry=el('button',{text:'Refresh',class:'sm-btn secondary'});
-        retry.addEventListener('click',()=>this.render(container));container.append(retry);
+        retry.addEventListener('click',()=>this.render(container));
+        const emptyActions=el('div',{class:'sm-empty-actions'});
+        if(this.options.onBrowsePresets){
+          const browse=el('button',{class:'sm-btn','data-action':'browse-presets',text:'Browse effect presets'});
+          browse.addEventListener('click',()=>this.options.onBrowsePresets?.());
+          emptyActions.append(browse);
+        }
+        emptyActions.append(retry);container.append(emptyActions);
         let addStatus:OperationStatus|undefined;
         const missingCandidates=detection.unsupported.filter(clip=>!multiple.some(m=>m.clip.clipId===clip.clipId));
         if(missingCandidates.length){
@@ -103,7 +115,7 @@ export class InspectorView {
               await this.render(container);
             }else status.element.textContent='No effect added. Check clip selection and native plug-in installation.';
           }));
-          container.append(add,status.element);
+          emptyActions.append(add);container.append(status.element);
         }
         this.watch(container,generation,addStatus);
         return;
@@ -115,7 +127,15 @@ export class InspectorView {
     const clip=detection.supported[0],snapshot={...config.parameters};
     const refresh=el('button',{text:'Refresh','data-action':'refresh'});
     refresh.addEventListener('click',()=>this.render(container));
-    container.append(el('div',{class:'sm-edit-head'},[el('strong',{text:'Manage · '+detection.supported.length+' selected'}),refresh]));
+    const compatible=detection.supported.length;
+    const selected=compatible+detection.unsupported.length;
+    const heading=el('div',{class:'sm-edit-heading'},[
+      el('small',{class:'sm-editor-kicker',text:`${compatible} compatible video clip${compatible===1?'':'s'} · ${selected} selected`}),
+      el('strong',{text:'State editor'}),
+      el('small',{class:'sm-editor-scope',text:compatible>1?'Canvas and values edit the first clip. State actions apply to compatible selection.':'Editing a compatible StateMotion effect.'}),
+    ]);
+    container.append(el('div',{class:'sm-edit-head'},[heading,refresh]));
+    if(detection.unsupported.length)container.append(el('p',{class:'sm-warn',text:`${detection.unsupported.length} selected video clip(s) are unavailable or incompatible; batch state actions skip them.`}));
     const tools=el('div',{class:'sm-tools'});
     const preview=statePreview(snapshot,async(patch)=>{
       await write(patch,()=>preview.refresh());
@@ -124,17 +144,24 @@ export class InspectorView {
     const monitor=livePreview(preview.panel,()=>{preview.cancelGesture();preview.pause();});
     this.stopPreview=()=>{monitor.stop();preview.dispose();};
     const syncInputs=new Map<string,()=>void>();
+    const status=new OperationStatus(container);
+    status.element.textContent=this.notice?'Last Inspector operation — '+this.notice:'';
+    container.append(el('div',{class:'sm-edit-feedback'},[
+      el('small',{class:'sm-hint',text:'Choose A or B, then drag using Move, Scale, Rotate or Anchor. The sample is illustrative; check the Program Monitor for actual footage.'}),
+      status.element,
+    ]));
     container.append(el('div',{class:'sm-workbench'},[monitor.panel,tools]));
-    container.append(el('small',{class:'sm-hint',text:'Choose A/B, then Move, Scale, Rotate or Anchor. Drag the illustrative sample. Edits affect the first clip; use Refresh after external changes.'}));
-    const status=new OperationStatus(container);status.element.textContent=this.notice;container.append(status.element);
     const reportResult=(report:ApplyReport)=>{
       this.notice=`${report.applied.length} updated, ${report.failed.length} failed, ${report.skipped.length} skipped.`;status.element.textContent=this.notice;
       this.options.onOperation?.(report);
     };
-    const actions=el('div',{class:'sm-actionbar'});
-    const action=(label:string,id:string,run:()=>Promise<void>)=>{
+    const actions=el('div',{class:'sm-actionbar'}),quick=el('div',{class:'sm-actionbar'});
+    const stateActions=el('div',{class:'sm-editor-quick'},[el('strong',{class:'sm-section-label',text:'State actions'}),quick]);
+    tools.append(stateActions);
+    const action=(label:string,id:string,run:()=>Promise<void>,parent=actions)=>{
       const button=el('button',{class:'sm-btn secondary',text:label,'data-action':id});
-      button.addEventListener('click',()=>status.run(run));actions.append(button);return button;
+      button.addEventListener('click',()=>status.run(async()=>{if(generation!==this.generation)throw Error('View changed');await run();}));
+      parent.append(button);return button;
     };
     const apply=action('Apply last preset','apply',async()=>{if(this.lastPreset){reportResult(await this.adapter.applyPresetToSelection(this.lastPreset,detection.supported.map(c=>c.clipId),new Map(detection.supported.filter(c=>c.effectId).map(c=>[c.clipId,c.effectId!]))));if(generation===this.generation)await this.render(container);}});
     apply.disabled=!this.lastPreset;
@@ -142,22 +169,29 @@ export class InspectorView {
       action(label,id,async()=>{
         reportResult(await this.adapter.runSelectionAction(id,detection.supported));
         if(generation===this.generation)await this.render(container);
-      });
+      },quick);
     }
-    const reset=action('Reset motion','reset',async()=>{if(await this.options.confirmReset?.()&&generation===this.generation){reportResult(await this.adapter.runSelectionAction('reset',detection.supported));if(generation===this.generation)await this.render(container);}});
+    const reset=action('Reset motion','reset',async()=>{
+      if(!await this.options.confirmReset?.()||generation!==this.generation){status.element.textContent='Reset canceled.';return;}
+      reportResult(await this.adapter.runSelectionAction('reset',detection.supported));if(generation===this.generation)await this.render(container);
+    });
     reset.disabled=!this.options.confirmReset;
-    action('Remove effect','remove',async()=>{if(await this.options.confirmRemoval?.()&&generation===this.generation){reportResult(await this.adapter.runSelectionAction('remove',detection.supported));if(generation===this.generation)await this.render(container);}});
+    const remove=action('Remove effect','remove',async()=>{
+      if(!await this.options.confirmRemoval?.()||generation!==this.generation){status.element.textContent='Removal canceled.';return;}
+      reportResult(await this.adapter.runSelectionAction('remove',detection.supported));if(generation===this.generation)await this.render(container);
+    });remove.disabled=!this.options.confirmRemoval;
     const capture=action('Capture preset','capture',async()=>{
-      const name=await this.options.promptName?.('My StateMotion preset');if(!name?.trim()||!this.repository||generation!==this.generation)return;
+      const name=await this.options.promptName?.('My StateMotion preset');if(!name?.trim()||!this.repository||generation!==this.generation){status.element.textContent='Preset capture canceled.';return;}
       const selected=await this.adapter.detectSelection(this.instanceChoices);if(!selected.supported.some(c=>c.clipId===clip.clipId&&c.effectId===clip.effectId))throw new Error('Selection changed');
       const state=await this.adapter.readState(clip),contract=await this.adapter.getContract(clip);
+      if(generation!==this.generation)throw Error('View changed');
       await this.repository.create({...buildUserPresetFromConfig(state,contract),name:name.trim()});
       status.element.textContent='Preset saved to your library.';
     });capture.disabled=!this.repository||!this.options.promptName;
     const copyPanel=el('div',{class:'sm-compact'});
     const createButton=(parent:HTMLElement,text:string,id:string,run:()=>Promise<void>)=>{
       const button=el('button',{text,'data-action':id});
-      button.addEventListener('click',()=>status.run(run));parent.append(button);return button;
+      button.addEventListener('click',()=>status.run(async()=>{if(generation!==this.generation)throw Error('View changed');await run();}));parent.append(button);return button;
     };
     const held=el('small',{text:this.clipboard?'Settings held':'Clipboard empty'});
     createButton(copyPanel,'Copy','copy',async()=>{
@@ -181,7 +215,7 @@ export class InspectorView {
       reportResult(await this.adapter.paste(detection.supported,values));
       await this.render(container);
     });
-    tools.append(accordion('Copy / Paste',[copyPanel,checks,paste],true));
+    const transferSections=[this.section('Copy / Paste',[copyPanel,checks,paste],true)];
     const batch=el('div',{class:'sm-compact'});
     let matches:ClipRef[]=[],baseline:ParameterValues={};
     const count=el('small',{text:clip.effectId?'Batch updates require a single instance per clip.':'Find matches before editing the first clip.'});
@@ -200,15 +234,16 @@ export class InspectorView {
       if(!matches.length){status.element.textContent='Find matches first.';return;}
       if(sameSettings(baseline,snapshot)){status.element.textContent='Edit the source first.';return;}
       const current=await this.adapter.readState(clip);
-      if(!sameSettings(current.parameters,snapshot))throw Error('Refresh required');
+      if(generation!==this.generation||!sameSettings(current.parameters,snapshot))throw Error('Refresh required');
       await this.adapter.selectMatches(clip,matches,baseline);
+      if(generation!==this.generation)throw Error('View changed');
       const result=await this.adapter.paste(matches,snapshot,baseline);
       reportResult(result);
       matches=matches.filter(c=>result.failed.includes(c.clipId));
       count.textContent=matches.length+' remaining';
     });
     if(clip.effectId)for(const button of batch.querySelectorAll('button'))button.disabled=true;
-    tools.append(accordion('Batch update',[batch,count]),accordion('Clip actions',[actions]));
+    transferSections.push(this.section('Batch update',[batch,count]),this.section('Clip actions',[actions]));
     let syncCurve=()=>{};
 
     const write=async(values:Record<string,ParameterValue>,restore:()=>void)=>status.run(async()=>{
@@ -216,7 +251,9 @@ export class InspectorView {
        if(generation!==this.generation)throw Error('View changed');
        await this.adapter.writeParameters(clip,values,{...snapshot});
        if(generation!==this.generation)return;
-       Object.assign(snapshot,values);preview.refresh();monitor.refresh();syncCurve();this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});
+       Object.assign(snapshot,values);preview.refresh();monitor.refresh();syncCurve();
+       this.notice='First clip parameters updated.';status.element.textContent=this.notice;
+       this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});
       }
       catch(error){restore();this.options.onOperation?.({applied:[],failed:[clip.clipId],skipped:[],reasons:{[clip.clipId]:'Parameter write failed'}});throw error;}
     });
@@ -309,12 +346,15 @@ export class InspectorView {
       if(bindings.some(b=>b.logicalId.endsWith('.a'))){
         const pair=el('div',{class:'sm-pair'});
         for(const state of ['a','b']){
-          pair.append(el('div',{},[el('strong',{text:'State '+state.toUpperCase()}),...bindings.filter(b=>b.logicalId.endsWith('.'+state)).map(row)]));
+          pair.append(el('div',{class:'sm-state-parameters','data-state':state,'aria-label':'Numeric parameters for State '+state.toUpperCase()},[
+            el('strong',{class:'sm-state-parameters-title',text:'State '+state.toUpperCase()}),...bindings.filter(b=>b.logicalId.endsWith('.'+state)).map(row)]));
         }
         controls.push(pair);
       }
-      container.append(accordion(title,controls,prefix==='transform.'||prefix==='transition.'));
+      const primary=prefix==='transform.'||prefix==='transition.';
+      (primary?tools:container).append(this.section(title,controls,primary));
     }
+    tools.append(...transferSections);
     syncCurve();
     this.watch(container,generation,status,preview.cancelGesture,async()=>{
       // An event is only a hint. Re-read actual selection and values.
@@ -325,6 +365,5 @@ export class InspectorView {
       if(keys(fresh.supported)!==keys(detection.supported)||keys(fresh.unsupported)!==keys(detection.unsupported))return false;
       return sameSettings((await this.adapter.readState(clip)).parameters,snapshot);
     });
-    if(detection.unsupported.length)container.append(el('p',{class:'sm-warn',text:`${detection.unsupported.length} selected clip(s) are unavailable or incompatible.`}));
   }
 }

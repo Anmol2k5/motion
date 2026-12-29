@@ -1,5 +1,5 @@
 // Browser DOM smoke with an explicitly fake Adobe host; never host certification.
-import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -25,7 +25,7 @@ const Exporter={async exportSequenceFrame(sequence,time,path,directory,w,h){
  const file=await tempFrames.createFile(path.slice(directory.length));
  await file.write(await blob.arrayBuffer());frameCount++;return true;
 }};
-const audioItem={getMediaType:async()=>'audio',getComponentChain:async()=>{throw Error('Audio chain accessed')}};const item={getMediaType:async()=>'video',getComponentChain:async()=>chain};const project={guid:'test-project',getActiveSequence:async()=>({guid:'test',getVideoTrack:async()=>({getMediaType:async()=>'video'}),getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:String(position)}),getSelection:async()=>({getTrackItems:async()=>[audioItem,item]})}),lockedAccess(callback){if(locked)throw Error("Nested lock");locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error("Unlocked transaction");const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
+const item={createAddVideoTransitionAction(){throw Error('Not used');},createRemoveVideoTransitionAction(){throw Error('Not used');},getComponentChain:async()=>chain};const audioItem={getComponentChain:async()=>{throw Error('Audio must not be inspected or modified')}};const project={guid:'test-project',getActiveSequence:async()=>({guid:'test',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:String(position)}),getSelection:async()=>({getTrackItems:async()=>[audioItem,item]})}),lockedAccess(callback){if(locked)throw Error("Nested lock");locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error("Unlocked transaction");const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());commits++;return true}};
 window.require=name=>name==='premierepro'?{Exporter,Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>makeEffect()},PointF,Color}:name==='uxp'?{storage:{formats:{binary:1},localFileSystem:{getTemporaryFolder:async()=>tempFrames,getDataFolder:async()=>data,getFileForOpening:async()=>null,getFileForSaving:async()=>null}}}:null;
 delete window.DOMParser;delete window.structuredClone;
 window.addEventListener('error',event=>{document.getElementById('smoke-result').textContent='FAIL '+event.message});
@@ -229,4 +229,4 @@ try{
   console.log('LAYOUT MATRIX '+(matrix.length-failures.length)+'/'+matrix.length+' passed; '+failures.length+' clipped/overflow/missing views');
   if(failures.length)throw Error('Responsive layout matrix failed; inspect layout-matrix.json');
  }
-}finally{server.close();writeFileSync(path.join(output,'browser.log'),stderr);socket?.close();browser.kill('SIGTERM');await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGKILL');resolve();},2000).unref();}});rmSync(temp,{recursive:true,force:true});}
+}finally{server.close();writeFileSync(path.join(output,'browser.log'),stderr);if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({id:9999999,method:'Browser.close'}));await new Promise(resolve=>{if(browser.exitCode!==null)resolve();else{browser.once('exit',resolve);setTimeout(()=>{browser.kill('SIGTERM');resolve();},5000).unref();}});socket?.close();try{if(path.dirname(realpathSync(temp))!==realpathSync(tmpdir())||!path.basename(temp).startsWith('statemotion-browser-'))throw Error('Refusing to remove unexpected browser fixture profile');rmSync(temp,{recursive:true,force:true,maxRetries:12,retryDelay:250});}catch(error){const message=String(error.message??error);console.error('Browser fixture cleanup failed: '+message);writeFileSync(path.join(output,'cleanup-failure.txt'),message);process.exitCode=1;}}

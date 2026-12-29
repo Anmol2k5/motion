@@ -8,7 +8,7 @@ export class ManageView {
  private generation=0;
  private notice='';
  private query='';
- constructor(private repo:PresetRepository,private getLibrary:()=>LibraryModel,private setLibrary:(lib:LibraryModel)=>void,private interaction:UserInteraction=new UxpUserInteraction(),private capture?:()=>Promise<void>){}
+ constructor(private repo:PresetRepository,private getLibrary:()=>LibraryModel,private setLibrary:(lib:LibraryModel)=>void,private interaction:UserInteraction=new UxpUserInteraction(),private capture?:()=>Promise<boolean|void>){}
  setContainer(_container:HTMLElement){}
  async render(container:HTMLElement):Promise<void>{
   const generation=++this.generation;clear(container);
@@ -17,11 +17,11 @@ export class ManageView {
   try{presets=await this.repo.list();}catch{status.element.textContent='Presets could not be loaded.';return;}
   if(generation!==this.generation)return;
   const save=async(update:(current:LibraryModel)=>LibraryModel)=>{this.setLibrary(await this.repo.updateLibrary(update));};
-  const button=(label:string,id:string,run:()=>Promise<void|boolean>)=>{
+  const button=(label:string,id:string,run:()=>Promise<void|boolean>,noticeForResult?:(result:void|boolean)=>string)=>{
    const element=el('button',{class:'sm-btn secondary',text:label,'data-action':id});
-   element.addEventListener('click',()=>status.run(async()=>{const result=await run();this.notice=result===false?'Canceled.':'Saved.';await this.render(container);}));return element;
+   element.addEventListener('click',()=>status.run(async()=>{const result=await run();this.notice=noticeForResult?noticeForResult(result):result===false?'Canceled.':'Saved.';await this.render(container);}));return element;
   };
-  const capture=button('Capture selected clip','capture',async()=>{await this.capture?.();});capture.disabled=!this.capture;
+  const capture=button('Capture selected clip','capture',async()=>this.capture?.(),result=>result===true?'Preset captured.':result===false?'Preset capture canceled.':'Capture request completed.');capture.disabled=!this.capture;
   const actions=el('div',{class:'sm-actionbar sm-organize-actions'},[
    button('Import preset','import',async()=>{const text=await this.interaction.importPreset();if(text===null)return false;await this.repo.import(text);}),
    capture,

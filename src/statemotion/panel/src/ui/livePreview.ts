@@ -3,7 +3,7 @@ import {sequenceFrame,SequenceFrameChanged} from '../host/sequenceFrame.ts';
 import {createSequenceNavigation,type SequenceNavigation,type SequenceRange} from '../host/sequenceNavigation.ts';
 
 export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequenceFrame,navigation?:SequenceNavigation){
- const toggle=el('button',{text:'Live sequence','aria-pressed':'false','data-action':'live'});
+ const toggle=el('button',{type:'button',text:'Live sequence','aria-pressed':'false','data-action':'live',title:'Sample the active Premiere sequence at its playhead'});
  const image=el('img',{class:'sm-live-image',alt:'Active sequence at playhead'});
  const message=el('small',{role:'status'});
  const seek=el('input',{type:'range',min:'0',max:'1000',value:'0','aria-label':'Seek Premiere sequence playhead'});
@@ -27,7 +27,10 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
  zoom.addEventListener('change',resize);fit.addEventListener('click',()=>{zoom.value='fit';resize();});
  backdrop.addEventListener('change',()=>viewport.setAttribute('data-backdrop',backdrop.value));
  const live=el('div',{class:'sm-live'},[el('div',{class:'sm-live-controls'},[fit,zoom,backdrop]),viewport,message,seekRow]);
- const panel=el('div',{class:'sm-monitor'},[toggle,sample,live]);
+ const source=el('small',{class:'sm-status-chip sm-live-source',text:'Illustrative sample'});
+ const head=el('div',{class:'sm-monitor-head'},[toggle,source]);
+ const panel=el('div',{class:'sm-monitor','data-preview-source':'sample'},[head,sample,live]);
+ image.style.display='none';
  live.style.display='none';
  let timer:ReturnType<typeof setTimeout>|undefined;
  let active=false,pending=false,seeking=false,dragging=false,revision=0,lastKey:string|undefined,lastRead=0;
@@ -50,6 +53,7 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
   active=false;dragging=false;revision++;clearTimeout(timer);lastKey=undefined;unavailableSeek();
   toggle.setAttribute('aria-pressed','false');toggle.textContent='Live sequence';
   live.style.display='none';sample.style.display='';
+  source.textContent='Illustrative sample';panel.setAttribute('data-preview-source','sample');image.style.display='none';
   image.removeAttribute?.('src');
  }
  function unavailable(){
@@ -74,13 +78,14 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
     if(frame&&request===revision&&active){
      lastKey=frame.key;lastRead=Date.now();
      image.setAttribute('src',frame.url);
+     image.style.display='';source.textContent='Actual sequence frame';panel.setAttribute('data-preview-source','sequence');
      message.textContent=frame.sampleSeconds===undefined?'Composited sequence · sampled (not raw source)':'Composited sequence · sampled at '+frame.sampleSeconds.toFixed(2)+' s (not raw source)';
     }
    }
   }catch(error){
    if(request===revision){
     if(error instanceof SequenceFrameChanged){
-     image.removeAttribute('src');lastKey=undefined;unavailableSeek();
+     image.removeAttribute?.('src');image.style.display='none';source.textContent='Reading sequence';panel.setAttribute('data-preview-source','reading');lastKey=undefined;unavailableSeek();
      message.textContent='Sequence changed · reading current sequence…';
     }else unavailable();
    }
@@ -113,7 +118,8 @@ export function livePreview(sample:HTMLElement,pauseSample:()=>void,capture=sequ
   if(active){stop();return;}
   pauseSample();active=true;revision++;
   toggle.setAttribute('aria-pressed','true');toggle.textContent='Back to sample';
-  sample.style.display='none';live.style.display='';
+  sample.style.display='none';live.style.display='';image.style.display='none';
+  source.textContent='Reading sequence';panel.setAttribute('data-preview-source','reading');
   message.textContent='Reading active sequence…';
   return poll();
  });
