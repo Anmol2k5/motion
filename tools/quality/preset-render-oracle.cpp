@@ -33,6 +33,7 @@ struct Source {
     int w, h;
     int calls = 0;
     bool outOfBounds = false;
+    const unsigned char* rgb=nullptr;
 };
 sm::Pixel pattern(void* ptr, int x, int y) {
     auto& s = *static_cast<Source*>(ptr);
@@ -40,6 +41,10 @@ sm::Pixel pattern(void* ptr, int x, int y) {
     if (x < 0 || y < 0 || x >= s.w || y >= s.h) {
         s.outOfBounds = true;
         return {};
+    }
+    if(s.rgb){
+        const auto* c=s.rgb+3*(y*s.w+x);
+        return {c[0]/255.,c[1]/255.,c[2]/255.,1};
     }
     // Original asymmetric, semitransparent test footage with distinct colors
     // and transparent areas. Not a reference product asset.
@@ -122,10 +127,45 @@ void writeContactSheet(const char* file,const std::map<std::string,Filmstrip>& r
 }
 #include "soft-exit-proof.hpp"
 
+// Use the seven timeline samples from the 3.5 second context for each
+// preset. Transparent endpoints are allowed, an entirely black strip is not.
+void checkFootage(const std::vector<Scenario>& scenarios,size_t count){
+    constexpr int w=160,h=90,n=w*h;
+    std::ifstream in("source.rgb",std::ios::binary);
+    std::vector<unsigned char> bytes(7*n*3);
+    if(!in.read(reinterpret_cast<char*>(bytes.data()),bytes.size()))throw std::runtime_error("Need seven RGB samples");
+    std::ofstream out("render.rgba",std::ios::binary);
+    std::map<std::string,int> frames;
+    std::map<std::string,bool> visible;
+    std::vector<sm::Pixel> pixels(n);
+    for(auto s:scenarios){
+        if(s.variant.find("64x36/44x36@60/1:")!=0)continue;
+        const int index=frames[s.id]++;
+        require(index<7,s,"unexpected footage sample");
+        Source src{w,h,0,false,bytes.data()+index*n*3};
+        s.input.dimensions={w,h,w,h};
+        sm::renderFrame(s.input,pattern,&src,w,h,pixels.data());
+        const auto expected=reference(s,src);
+        require(!src.outOfBounds,s,"source access outside footage");
+        for(int i=0;i<n;++i){
+            const auto px=pixels[i];
+            require(close(px,expected[i],1e-6),s,"decoded footage and direct render differ");
+            for(double v:{px.r,px.g,px.b,px.a}){
+                require(std::isfinite(v)&&v>=-1e-8&&v<=1+1e-8,s,"invalid RGBA");
+                out.put(static_cast<char>(std::lround(v*255)));
+            }
+            if(std::max({px.r,px.g,px.b})>1./255)visible[s.id]=true;
+        }
+    }
+    out.close();
+    if(!out||frames.size()!=count)throw std::runtime_error("Incomplete footage test");
+    for(const auto& [id,num]:frames)if(num!=7||!visible[id])throw std::runtime_error(id+" blank or incomplete strip");
+}
+
 int main(int argc,char** argv) {
     std::map<std::string,Totals> results;
     std::map<std::string,Filmstrip> contact;
-    if(argc!=2 && !(argc==3 && std::string(argv[2])=="soft-exit")){std::fprintf(stderr,"Usage: preset-quality <contact-sheet.ppm> [soft-exit]\n");return 2;}
+    if(argc!=2 && !(argc==3 && (std::string(argv[2])=="soft-exit"||std::string(argv[2])=="footage"))){std::fprintf(stderr,"Usage: preset-quality <contact-sheet.ppm> [soft-exit|footage]\n");return 2;}
     try {
         const auto scenarios=makeScenarios();
         if(scenarios.empty())throw std::runtime_error("no preset scenarios generated");
@@ -176,7 +216,8 @@ int main(int argc,char** argv) {
         if(anyBlank)throw std::runtime_error("a preset is fully transparent in every sampled frame; review intent");
         if(contact.size()!=results.size())throw std::runtime_error("missing contact sheet preset");
         writeContactSheet(argv[1],contact);
-        if(argc==3)softExitProof(scenarios);
+        if(argc==3&&std::string(argv[2])=="footage")checkFootage(scenarios,results.size());
+        else if(argc==3)softExitProof(scenarios);
         std::printf("Verified %zu unique presets, %zu render scenarios\n",results.size(),scenarios.size());
         return 0;
     } catch(const std::exception& e) {

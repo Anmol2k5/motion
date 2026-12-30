@@ -532,6 +532,13 @@ Render(
     statemotion::licensing::enforceRenderEntitlement(dstPix, W, H);
     statemotion::hostdiag::pixels(diagnosticFrame,"rendered-output",dstPix);
     smPixelsToWorld(dstPix, dst, dstFormat.layout);
+    // In an opt-in diagnostic session check the bytes actually handed to
+    // Premiere, including format conversion, alpha quantization and stride.
+    // Reuse the output scratch vector to avoid another frame allocation.
+    if(diagnosticFrame){
+        smWorldToPixels(dst,dstFormat.layout,dstPix);
+        statemotion::hostdiag::pixels(diagnosticFrame,"encoded-output",dstPix);
+    }
 
     (void)out_data;
 

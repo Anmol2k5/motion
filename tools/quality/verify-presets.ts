@@ -23,6 +23,20 @@ assert.equal(new Set(BUNDLED_PRESETS.map(p=>p.presetId)).size,BUNDLED_PRESETS.le
 assert.equal(new Set(BUNDLED_PRESETS.map(p=>p.name)).size,BUNDLED_PRESETS.length,'duplicate preset names');
 const ids=new Set(LOGICAL_IDS.filter(id=>getBinding(id)?.stateOwnership!=='metadata'));
 const used=new Set<string>();
+const footageIndex=process.argv.indexOf('--footage');
+const footage=footageIndex<0?undefined:process.argv[footageIndex+1];
+if(footageIndex>=0)assert.ok(footage,'--footage needs a video file');
+const capture=process.argv.includes('--panel-writes')?JSON.parse(readFileSync(path.join(root,'build/ui-parity-one-tap/native-writes.json'),'utf8')):undefined;
+if(capture){
+  const browser=JSON.parse(readFileSync(path.join(root,'build/ui-parity-one-tap/report.json'),'utf8'));
+  assert.ok(browser.passed&&!browser.cleanupFailure&&browser.checks.some((check:any)=>check.pass&&check.undoRedoCycles===BUNDLED_PRESETS.length),'Run the full Chromium fixture first');
+  assert.deepEqual(browser.assets,capture.assets);
+  for(const name of ['main.js','main.css']){
+    const bytes=readFileSync(path.join(root,'src/statemotion/panel/dist',name));
+    assert.equal(capture.assets[name].sha256,createHash('sha256').update(bytes).digest('hex'),'Stale panel capture');
+  }
+  assert.deepEqual(Object.keys(capture.writes).sort(),BUNDLED_PRESETS.map(p=>p.presetId).sort());
+}
 type Point={x:number,y:number};
 const finite=(v:unknown):number=>{assert.ok(typeof v==='number'&&Number.isFinite(v));return v;};
 const fmt=(value:unknown)=>finite(value).toPrecision(17);
@@ -47,7 +61,22 @@ function presetCode(p:typeof BUNDLED_PRESETS[number]):string {
     assert.ok(value!==undefined,'Missing canonical default: '+id);
     return value;
   }
-  function wire(id:string) { const v=value(id); return toNative(id,v,getBinding(id)!); }
+  function wire(id:string) {
+    const expected=toNative(id,value(id),getBinding(id)!);
+    if(!capture)return expected;
+    const actual=capture.writes[p.presetId][id];
+    if(typeof expected==='string'){
+      const [red,green,blue]=[1,3,5].map(i=>parseInt(expected.slice(i,i+2),16)/255);
+      assert.deepEqual(actual,{red,green,blue,alpha:1},p.presetId+' '+id);
+      return expected;
+    }
+    assert.deepEqual(actual,expected,p.presetId+' '+id);
+    return actual;
+  }
+  if(capture){
+    assert.deepEqual(Object.keys(capture.writes[p.presetId]).sort(),[...ids].sort());
+    for(const id of ids)wire(id);
+  }
   function point(id:string):Point {
     const v=wire(id);
     assert.ok(v&&typeof v==='object'&&'x' in v&&'y' in v,'non-point '+id);
@@ -191,8 +220,27 @@ try {
   // Relative output name avoids narrowing an arbitrary Unicode Windows user
   // temp path through the native program's argv/standard file open.
   const video=process.argv.includes('--soft-exit-video');
-  const run=spawnSync(binary,[path.basename(ppmPath),...(video?['soft-exit']:[])],{cwd:temp,encoding:'utf8',maxBuffer:16*1024*1024});
+  const media=(args:string[])=>{
+    const r=spawnSync('ffmpeg',['-v','error','-nostdin',...args],{cwd:temp,encoding:'utf8'});
+    assert.equal(r.status,0,r.error?.message??r.stderr);
+  };
+  if(footage){
+    assert.ok(!video,'Use --footage and --soft-exit-video separately');
+    media(['-i',path.resolve(footage),'-an','-vf','fps=2,scale=160:90','-frames:v','7','-pix_fmt','rgb24','-f','rawvideo','source.rgb']);
+  }
+  const run=spawnSync(binary,[path.basename(ppmPath),...(video?['soft-exit']:footage?['footage']:[])],{cwd:temp,encoding:'utf8',maxBuffer:16*1024*1024});
   if(run.status!==0)throw Error('CPU oracle failed:\n'+run.stdout+'\n'+run.stderr);
+  let decodedVideo;
+  if(footage){
+    const raw=readFileSync(path.join(temp,'render.rgba'));
+    assert.equal(raw.length,160*90*4*7*BUNDLED_PRESETS.length);
+    media(['-f','rawvideo','-pixel_format','rgba','-video_size','160x90','-framerate','2','-i','render.rgba','-c:v','ffv1','proof.mkv']);
+    media(['-i','proof.mkv','-pix_fmt','rgba','-f','rawvideo','roundtrip.rgba']);
+    assert.ok(raw.equals(readFileSync(path.join(temp,'roundtrip.rgba'))),'FFV1 RGBA round trip mismatch');
+    decodedVideo={width:160,height:90,framesPerPreset:7,frames:raw.length/(160*90*4),codec:'FFV1',exactRoundTrip:true,
+      sourceSamplesSha256:createHash('sha256').update(readFileSync(path.join(temp,'source.rgb'))).digest('hex'),
+      renderedSha256:createHash('sha256').update(raw).digest('hex')};
+  }
   const rows=run.stdout.trim().split('\n').filter(l=>l.includes('\t')).map(line=>{
     const [presetId,frames,visible,maxAlpha,maxPixelError,maxProgressError]=line.split('\t');
     return {presetId,frames:Number(frames),visibleFrames:Number(visible),maxAlpha:Number(maxAlpha),maxPixelError:Number(maxPixelError),maxProgressError:Number(maxProgressError)};
@@ -209,7 +257,7 @@ try {
     assert.deepEqual(actual,expected,'Synthetic contact strips changed. Inspect affected preset IDs before updating the reference.');
   }
   assert.equal(contact.width,328);assert.equal(contact.height,rows.length*38-2);
-  const report={scope:'SDK-free actual production C++ CPU renderer and TS/native progress parity; synthetic source frames, not Premiere/AME host validation',
+  const report={decodedVideo,simulatedPanelChecks:capture?ids.size*rows.length:undefined,scope:'SDK-free actual production C++ CPU renderer and TS/native progress parity; synthetic reference frames plus optional decoded footage, no Premiere or AME host validation',
     schemaVersion:SCHEMA_VERSION,bindingRevision:BINDING_REVISION,parameterCount:PARAMETER_COUNT,
     contexts:contexts.map(([width,height,sourceWidth,sourceHeight,step,scale,frames])=>({width,height,sourceWidth,sourceHeight,step,scale,frames})),
     presetCount:rows.length,renderScenarios:rows.reduce((a,b)=>a+b.frames,0),results:rows,

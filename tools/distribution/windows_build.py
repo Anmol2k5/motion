@@ -85,6 +85,35 @@ def find_sdk(explicit, roots):
     return candidates.pop()
 
 
+def write_probe_launcher(out, digest):
+    """Pin this build's manifest, even when other candidate builds exist."""
+    if len(digest)!=64 or any(c not in '0123456789abcdef' for c in digest):
+        raise ValueError('Invalid manifest digest')
+    script = r'''@echo off
+setlocal DisableDelayedExpansion
+cd /d "%~dp0" || exit /b 1
+set "SM_PY=python"
+where py.exe >nul 2>nul
+if not errorlevel 1 set "SM_PY=py -3"
+set "SM_EXE=%~1"
+if defined SM_EXE goto ready
+if not exist "%ProgramFiles%\Adobe\Adobe Premiere Pro 2026\Adobe Premiere Pro.exe" goto missing
+set "SM_EXE=%ProgramFiles%\Adobe\Adobe Premiere Pro 2026\Adobe Premiere Pro.exe"
+:ready
+echo Close Premiere first. Use a new disposable project with opaque colorful footage.
+echo Apply Gentle Push from StateMotion, play, Undo and Redo, export, then exit Premiere.
+%SM_PY% "..\..\..\tools\distribution\premiere_probe.py" "%SM_EXE%" --backend cpu --release "release" --manifest-sha256 @DIGEST@ --report "premiere-cpu-%RANDOM%-%RANDOM%.json"
+set "SM_EXIT=%ERRORLEVEL%"
+pause
+exit /b %SM_EXIT%
+:missing
+echo Drag Adobe Premiere Pro.exe onto this script to select the installed version.
+pause
+exit /b 1
+'''
+    (out/'Check-Premiere.cmd').write_bytes(script.replace('@DIGEST@',digest).replace('\n','\r\n').encode('ascii'))
+
+
 def build_windows(out, panel, sdk, *, qa=False):
     env = dict(os.environ, STATEMOTION_SDK=str(sdk))
     result = subprocess.run(['node','tools/build-native.mjs','--toolset=v143'], cwd=ROOT,
@@ -106,6 +135,8 @@ def build_windows(out, panel, sdk, *, qa=False):
     target = out/'setup/StateMotion-Setup.exe'
     if release.sha(target.read_bytes()) != info['sha256']:
         raise ValueError('Final setup checksum mismatch')
+    write_probe_launcher(out,digest)
+    print('After setup, close Premiere and run',out/'Check-Premiere.cmd')
     print('Release manifest SHA-256 for the Premiere probe:',digest)
     print('Internal Windows test build only. Preserve the whole build directory for QA.')
     print(target, info['sha256'])

@@ -25,17 +25,21 @@ function installSyntheticHost(bindings){
  });
  observer.observe(document.getElementById('app'),{childList:true,subtree:true});
  const data=new Folder(),stats={commits:0,creates:0,audioReads:0};
- let locked=false;
+ let locked=false,lastActions=[];
  function makeEffect(){const values=bindings.map(b=>b.nativeType==='POPUP'?b.defaultVal+1:b.nativeType==='POINT'?new PointF(50,50):b.nativeType==='ANGLE'?b.defaultVal*180/Math.PI:b.nativeType==='COLOR'?new Color(1,1,1):b.defaultVal);
- return {values,getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>bindings.length,getParam(index){return {displayName:bindings[index].wireName,getStartValue:async()=>({value:{value:values[index]}}),createKeyframe(value){if(!locked)throw Error('Unlocked keyframe');return {value:{value}}},createSetValueAction(key){if(!locked)throw Error('Unlocked value write');return {run:()=>values[index]=key.value.value}}}}}}
- function makeItem(){const components=[];const chain={getComponentCount:()=>components.length,getComponentAtIndex:i=>components[i],createAppendComponentAction(effect){if(!locked)throw Error('Unlocked insertion');return {run:()=>components.push(effect)}},createRemoveComponentAction(effect){if(!locked)throw Error('Unlocked removal');return {run:()=>components.splice(components.indexOf(effect),1)}}};
+ return {values,getMatchName:async()=> 'AE.io.github.anmol2k5.statemotion.effect',getParamCount:()=>bindings.length,getParam(index){return {displayName:bindings[index].wireName,getStartValue:async()=>({value:{value:values[index]}}),createKeyframe(value){if(!locked)throw Error('Unlocked keyframe');return {value:{value}}},createSetValueAction(key){if(!locked)throw Error('Unlocked value write');const old=values[index];return {run:()=>values[index]=key.value.value,undo:()=>values[index]=old}}}}}}
+ function makeItem(){const components=[];const chain={getComponentCount:()=>components.length,getComponentAtIndex:i=>components[i],createAppendComponentAction(effect){if(!locked)throw Error('Unlocked insertion');return {run:()=>components.push(effect),undo:()=>components.splice(components.indexOf(effect),1)}},createRemoveComponentAction(effect){if(!locked)throw Error('Unlocked removal');const i=components.indexOf(effect);return {run:()=>components.splice(i,1),undo:()=>components.splice(i,0,effect)}}};
  return {components,createAddVideoTransitionAction(){throw Error('Not used')},createRemoveVideoTransitionAction(){throw Error('Not used')},getComponentChain:async()=>chain};}
  let video=makeItem();const audio={getComponentChain:async()=>{stats.audioReads++;throw Error('Audio must not be inspected')}};
  let selected=[audio,video];
  const sequence={guid:'fixture-sequence',getFrameSize:async()=>({width:1920,height:1080}),getPlayerPosition:async()=>({ticks:'0'}),getSelection:async()=>({getTrackItems:async()=>selected})};
- const project={guid:'fixture-project',getActiveSequence:async()=>sequence,lockedAccess(callback){if(locked)throw Error('Nested lock');locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error('Unlocked transaction');const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());stats.commits++;return true}};
+ const project={guid:'fixture-project',getActiveSequence:async()=>sequence,lockedAccess(callback){if(locked)throw Error('Nested lock');locked=true;try{callback()}finally{locked=false}},executeTransaction(callback){if(!locked)throw Error('Unlocked transaction');const actions=[];callback({addAction(action){actions.push(action);return true}});actions.forEach(action=>action.run());lastActions=actions;stats.commits++;return true}};
  window.require=name=>name==='premierepro'?{Project:{getActiveProject:async()=>project},VideoFilterFactory:{createComponent:async()=>{stats.creates++;return makeEffect()}},PointF,Color}:name==='uxp'?{storage:{localFileSystem:{getDataFolder:async()=>data}}}:null;
- window.qa={stats,get video(){return video},selectAudioOnly(){selected=[audio]},selectLinked(){selected=[audio,video]},freshLinked(){video=makeItem();selected=[audio,video]},nativeValue(id){return video.components[0]?.values[bindings.findIndex(b=>b.logicalId===id)]}};
+ window.qa={stats,
+  undo(){for(const action of [...lastActions].reverse())action.undo()},
+  redo(){for(const action of lastActions)action.run()},
+  readCreative(){return Object.fromEntries(bindings.filter(b=>b.stateOwnership!=='metadata').map(b=>[b.logicalId,this.nativeValue(b.logicalId)]))},
+  get video(){return video},selectAudioOnly(){selected=[audio]},selectLinked(){selected=[audio,video]},freshLinked(){video=makeItem();selected=[audio,video]},nativeValue(id){return video.components[0]?.values[bindings.findIndex(b=>b.logicalId===id)]}};
 }
 const fixture='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/main.css"></head><body><div id="app"></div><script>('+installSyntheticHost.toString()+')('+JSON.stringify(bindings)+');</script><script src="/main.js"></script></body></html>';
 const server=createServer((req,res)=>{
@@ -200,15 +204,15 @@ try {
  const presetDir=path.join(panel,'presets/bundled');
  const originals=readdirSync(presetDir).filter(n=>n.endsWith('.stmpreset')).map(n=>JSON.parse(readFileSync(path.join(presetDir,n),'utf8')));
  const ids=['transform.scaleX.a','transform.scaleY.a','transform.opacity.a','transform.scaleX.b','transform.scaleY.b','transform.opacity.b'];
- const expected=originals.map(p=>({name:p.name,values:Object.fromEntries(ids.map(id=>[id,p.parameters[id]===undefined?bindings.find(b=>b.logicalId===id).defaultVal:p.parameters[id]*100]))}));
- evidence.checks.push(await evaluate('const expected='+JSON.stringify(expected)+';'+`
+ const expected=originals.map(p=>({id:p.presetId,name:p.name,values:Object.fromEntries(ids.map(id=>[id,p.parameters[id]===undefined?bindings.find(b=>b.logicalId===id).defaultVal:p.parameters[id]*100]))}));
+ const applied=await evaluate('const expected='+JSON.stringify(expected)+';'+`
   document.querySelector('[data-tab="library"]').click();
   await until(()=>document.querySelector('[aria-label="Clear filters and search"]'));
   document.querySelector('[aria-label="Clear filters and search"]').click();
   await until(()=>document.querySelectorAll('.sm-card').length===105);
   check(expected.length===105,'Original source preset count changed');
   check(new Set([...document.querySelectorAll('.sm-card')].map(c=>c.getAttribute('aria-label'))).size===105,'Original card names duplicated');
-  const start={...qa.stats},names=[],times=[];
+  const start={...qa.stats},names=[],times=[],writes={};
   for(const preset of expected){
    const current=card(preset.name);check(current,'Missing original card '+preset.name);
    qa.freshLinked();
@@ -218,13 +222,20 @@ try {
    check(qa.stats.creates===before.creates+1&&qa.video.components.length===1,'Not exactly one effect and transaction for '+preset.name);
    check(qa.stats.audioReads===0,'Audio chain inspected for '+preset.name);
    for(const [id,value] of Object.entries(preset.values))check(Math.abs(qa.nativeValue(id)-value)<1e-8,preset.name+' '+id+' native state mismatch');
+   writes[preset.id]=qa.readCreative();
+   check(Object.keys(writes[preset.id]).length===69,'Incomplete native contract');
+   qa.undo();check(qa.video.components.length===0,'Undo left an effect on '+preset.name);
+   qa.redo();check(qa.video.components.length===1&&JSON.stringify(qa.readCreative())===JSON.stringify(writes[preset.id]),'Redo mismatch '+preset.name);
    names.push(preset.name);
   }
   check(qa.stats.commits-start.commits===105&&qa.stats.creates-start.creates===105,'Expected 105 one-click operations');
   times.sort((a,b)=>a-b);
   const clickToReceiptMs={p50:times[Math.ceil(times.length*.5)-1],p95:times[Math.ceil(times.length*.95)-1],max:times[times.length-1]};
-  return {clickToReceiptMs,name:'All 105 preset cards clicked in actual Chromium DOM on fresh synthetic linked clips; one effect/transaction, verified A/B scale and opacity, no audio inspection',pass:true,count:names.length,commits:qa.stats.commits-start.commits,creates:qa.stats.creates-start.creates,audioReads:qa.stats.audioReads,names};
- `));
+  return {writes,undoRedoCycles:names.length,clickToReceiptMs,name:'All 105 preset cards clicked in actual Chromium DOM on fresh synthetic linked clips; one effect/transaction, verified A/B scale and opacity, no audio inspection',pass:true,count:names.length,commits:qa.stats.commits-start.commits,creates:qa.stats.creates-start.creates,audioReads:qa.stats.audioReads,names};
+ `);
+ const {writes,...summary}=applied;
+ evidence.checks.push(summary);
+ writeFileSync(path.join(out,'native-writes.json'),JSON.stringify({assets:evidence.assets,writes}));
  await evaluate("document.querySelector('[data-tab=inspector]').click();await until(()=>document.querySelector('.sm-preview-title'));return true;");
  // Read back every editable binding through a fresh selection after committing it.
  evidence.checks.push(await evaluate(`
