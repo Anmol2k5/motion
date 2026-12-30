@@ -418,9 +418,9 @@ small { color: var(--sm-text-dim); font-size: 11px; }
   display: inline-block; margin-right: 7px; color: var(--sm-text-dim);
   font-size: 11px; transition: transform .12s; flex: none;
 }
-.sm-accordion.open .sm-accordion-icon { transform: rotate(90deg); }
+.sm-accordion.open > .sm-accordion-header .sm-accordion-icon { transform: rotate(90deg); }
 .sm-accordion-content { display: none; padding: 7px 8px 10px; background: var(--sm-surface); }
-.sm-accordion.open .sm-accordion-content { display: block; }
+.sm-accordion.open > .sm-accordion-content { display: block; }
 .sm-control-row {
   display: flex; align-items: center; flex-wrap: wrap; min-width: 0;
   gap: 5px; padding: 4px 0; margin: 0; color: var(--sm-text-dim); font-size: 12px;
@@ -737,7 +737,9 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
 .sm-editor .sm-canvas-tools {gap:3px}
 .sm-editor .sm-canvas-status {font-size:10px;line-height:1.15}
 .sm-editor .sm-canvas-tools button {flex:1;padding:2px 3px}
-.sm-workbench .sm-divider {display:block;width:56px;height:7px;margin:2px auto 3px;accent-color:#888;cursor:ew-resize}
+.sm-workbench .sm-divider {display:flex;justify-content:center;align-items:center;height:12px;flex:none;cursor:ns-resize;touch-action:none;background:#1b1b1b}
+.sm-divider::after {content:"";height:3px;width:36px;background:#555;border-radius:2px}
+.sm-divider:hover::after,.sm-divider:focus::after {background:#76b6ef}
 .sm-editor .sm-tools {display:flex;gap:1px;padding:0 12px;border-top:1px solid #303030}
 .sm-tools .sm-editor-quick {display:flex;align-items:center;justify-content:center}
 .sm-tools .sm-editor-quick .sm-section-label {display:none}
@@ -761,11 +763,18 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
  .sm-editor .sm-top-deck {display:block}
  .sm-editor .sm-divider {display:none}
  .sm-editor .sm-tools {padding:0 5px}
- .sm-editor .sm-tools .sm-pair {flex-wrap:wrap}
- .sm-tools .sm-pair .sm-state-parameters {flex:1 0 100%}
- .sm-tools .sm-pair .sm-state-parameters[data-state=b] {flex-basis:100%}
- .sm-state-parameters[data-state=b] .sm-control-label {display:block}
- .sm-editor .sm-row-routes {display:none}
+ .sm-editor .sm-tools .sm-pair {gap:2px}
+ .sm-editor .sm-tools .sm-pair .sm-state-parameters {flex:1 1 0}
+ .sm-pair .sm-control-row {position:relative}
+ .sm-pair .sm-control-label {position:absolute;top:-13px;left:0;white-space:nowrap;color:#bbb}
+ .sm-pair .sm-field,.sm-pair .sm-row-buttons {height:49px;padding-top:15px}
+ .sm-editor .sm-tools .sm-pair .sm-input[type=number] {width:42px;padding:0;font-size:11px}
+ .sm-pair .sm-field {gap:1px}
+ .sm-editor .sm-tools .sm-pair .sm-field-reset {padding:0;width:14px;flex:none}
+ .sm-pair input::-webkit-inner-spin-button {appearance:none}
+ .sm-pair .sm-control-row>span:last-child {font-size:9px}
+ .sm-top-deck .sm-monitor {max-width:310px;margin:0 auto}
+ .sm-preview-title {margin-bottom:4px}
 }
 @media(min-width:560px){
  .sm-top-deck {padding:14px 18px 4px}
@@ -789,10 +798,10 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
 .sm-editor .sm-tools .sm-pair .sm-select {min-width:45px}
 .sm-editor .sm-monitor-head button {width:auto;flex:none}
 .sm-editor .sm-monitor-head .sm-live-source {min-width:50px}
-.sm-editor .sm-divider,.sm-size input {appearance:none;background:transparent}
-.sm-editor .sm-divider::-webkit-slider-runnable-track,.sm-size input::-webkit-slider-runnable-track {height:2px;background:#454545}
+.sm-size input {appearance:none;background:transparent}
+.sm-size input::-webkit-slider-runnable-track {height:2px;background:#454545}
 .sm-size input::-webkit-slider-thumb {-webkit-appearance:none;margin-top:-4px;background:#222;width:11px;height:11px;border:2px solid #aaa;border-radius:50%}
-.sm-editor .sm-divider::-webkit-slider-thumb {-webkit-appearance:none;width:24px;height:4px;background:#777;margin-top:-1px;border-radius:2px}
+
 .sm-catalog .sm-results {scrollbar-width:thin;scrollbar-color:#393939 #202020}
 @media(min-width:560px){
  #sm-panel-library .sm-sidebar {max-width:230px}
@@ -822,7 +831,11 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
 .sm-editor .sm-workbench .sm-playback-transport button {font-size:10px;min-height:18px}
 .sm-editor .sm-tools .sm-field .sm-field-reset {font-size:13px;background:transparent;border:none}
 @media (min-width:440px) and (min-height:550px){
- .sm-top-deck {position:sticky;top:0;z-index:3;max-height:49vh;overflow-y:auto}
+ #sm-panel-inspector.sm-editor {display:flex;flex-direction:column;flex:1;min-height:0}
+ .sm-editor .sm-workbench {display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;min-height:0;flex:1;gap:0}
+ .sm-editor .sm-top-deck {flex:none;max-height:47vh;overflow-y:auto}
+ .sm-editor .sm-tools {min-height:0;flex:1;overflow-y:auto}
+ .sm-editor .sm-tools>.sm-accordion,.sm-editor .sm-parameters {flex:none}
 }
 
 /* Manage playback is read-only. Parameter edits belong below the divider. */
@@ -875,3 +888,51 @@ body {font-family:"Adobe Clean","Segoe UI",Arial,sans-serif}
  .sm-tools .sm-offsets>span {flex-basis:100%}
  .sm-tools .sm-offsets .sm-row-buttons {order:3;flex-basis:100%}
 }
+.sm-editor .sm-monitor .sm-stage {max-height:min(28vh,320px)}
+.sm-editor .sm-monitor .sm-stage-wrap {border-color:#303030}
+.sm-editor .sm-monitor .sm-playback-transport {flex-wrap:nowrap}
+.sm-editor .sm-workbench .sm-top-deck .sm-monitor .sm-playback-transport button {flex:none;width:25px;min-height:20px;height:21px;font-size:14px;line-height:16px;padding:0}
+.sm-editor .sm-pivot-menu {max-width:276px;margin-bottom:5px}
+.sm-pivot-menu .sm-control-row {flex-wrap:nowrap}
+.sm-pivot-menu .sm-select {max-width:116px}
+.sm-editor .sm-workbench .sm-parameters button::before {content:'↺ '}
+.sm-editor .sm-tools .sm-state-parameters-title {color:#eee}
+.sm-editor .sm-tools .sm-row-routes>strong {visibility:hidden}
+.sm-editor .sm-tools input[type=number]::-webkit-inner-spin-button {appearance:none}
+@media(min-width:560px){
+ .sm-editor .sm-top-deck {gap:15px;padding:14px 18px 4px}
+ .sm-editor .sm-workbench .sm-top-deck button:not(.sm-accordion-header) {min-height:26px;font-size:13px;padding:2px 9px}
+ .sm-editor .sm-top-deck .sm-compact {gap:6px;margin:6px 0}
+ .sm-editor .sm-top-deck .sm-compact label {font-size:13px}
+ .sm-editor .sm-top-deck .sm-compact small,.sm-preview-title strong {font-size:11px}
+ .sm-editor .sm-top-deck input[type=checkbox] {width:13px;height:13px}
+ .sm-editor .sm-monitor .sm-playback-transport {padding:4px}
+ .sm-editor .sm-tools .sm-control-label,.sm-editor .sm-workbench .sm-tools .sm-accordion-header {font-size:13px}
+ .sm-editor .sm-tools .sm-accordion-content {padding-left:1px;padding-right:1px}
+ .sm-editor .sm-tools .sm-accordion-header {min-height:32px}
+ .sm-editor .sm-tools .sm-select {font-size:12px}
+ .sm-editor .sm-tools .sm-state-parameters-title {font-size:15px}
+ .sm-editor .sm-tools .sm-row-buttons button {width:26px}
+ .sm-editor .sm-tools .sm-row-routes {flex-basis:88px}
+ .sm-editor .sm-tools .sm-pair .sm-state-parameters[data-state=b] {flex-basis:130px}
+ .sm-editor .sm-pair .sm-state-parameters[data-state=a] .sm-field-reset {order:-1}
+}
+@media(min-width:560px){
+ .sm-editor .sm-tools .sm-curve-svg {width:230px;height:230px}
+ .sm-editor .sm-tools .sm-easing-grid .sm-timing {flex-basis:258px}
+ .sm-editor .sm-tools .sm-easing-grid .sm-curve-editor {max-width:238px;padding:3px}
+ .sm-editor .sm-tools .sm-parameters {padding:7px 0}
+ .sm-editor .sm-tools .sm-transition-main .sm-control-row {min-height:31px}
+ .sm-editor .sm-tools .sm-transition-main .sm-input[type=number] {width:38px}
+ .sm-editor .sm-tools .sm-transition-main .sm-control-label {flex-basis:130px}
+ .sm-editor .sm-workbench .sm-tools .sm-accordion-content .sm-accordion-header {font-size:12px;color:#bbb}
+ .sm-editor .sm-workbench .sm-top-deck .sm-compact label {gap:4px}
+ .sm-editor .sm-workbench .sm-top-deck .sm-compact {gap:7px}
+ .sm-editor .sm-top-deck .sm-compact>small:first-child {text-transform:uppercase;letter-spacing:.6px}
+}
+.sm-top-deck .sm-held {min-width:0;max-width:72%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-editor .sm-workbench .sm-pair[data-uniform=true] .sm-scale-y {display:none}
+.sm-editor .sm-workbench .sm-tools .sm-pair .sm-link-scale {
+ background:none;color:#ccc;border:0;text-align:left;font:inherit;min-height:0;line-height:1.1;padding:0
+}
+.sm-editor .sm-workbench .sm-tools .sm-pair .sm-link-scale:hover {color:#80bfff}

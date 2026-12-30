@@ -22,7 +22,10 @@ export interface ClipRef {
 }
 export interface InstanceChoice {clip:ClipRef;targets:ClipRef[];}
 
+export interface FrameSize {width:number;height:number}
 export interface HostBridge {
+  clipName?(clip:ClipRef):Promise<string|undefined>;
+  frameSize?():Promise<FrameSize|undefined>;
   sequenceClips?():Promise<ClipRef[]>;
   watchChanges?(listener:()=>void):()=>void;
   effectInstances?(clip:ClipRef):Promise<ClipRef[]>;
@@ -58,6 +61,15 @@ export interface ApplyReport {
 export class PremiereAdapter {
   private pending:Promise<unknown>=Promise.resolve();
   constructor(private host: HostBridge) {}
+  async clipName(clip:ClipRef){
+    try{return (await this.host.clipName?.(clip))?.trim();}catch{return undefined;}
+  }
+  async frameSize():Promise<FrameSize|undefined>{
+    try{
+      const size=await this.host.frameSize?.();
+      if(size&&[size.width,size.height].every(n=>Number.isFinite(n)&&n>0))return size;
+    }catch{/* Older hosts can still edit normalized percentages. */}
+  }
   private exclusive<T>(run:()=>Promise<T>):Promise<T>{
     const result=this.pending.then(run,run);this.pending=result.then(()=>{},()=>{});return result;
   }

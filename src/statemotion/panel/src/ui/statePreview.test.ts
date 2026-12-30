@@ -96,3 +96,16 @@ for(const [value,alpha] of [['1000','1'],['0','0']]){
 }
 assert.equal(monitor.querySelectorAll('button').length,2);
 playback.dispose();
+
+const vertical=statePreview({'stroke.gradientCycleSpeed':1,'stroke.enabled.a':true,'stroke.enabled.b':true,
+ 'stroke.width.a':12,'stroke.width.b':12},undefined,{width:1080,height:1920});
+container.append(vertical.panel);
+const portrait=vertical.panel as unknown as TestElement;
+const seek=portrait.querySelector('[aria-label="Preview time"]')!;
+seek.value='250';await seek.dispatch('input');
+assert.equal(portrait.querySelector('.sm-stage')!.getAttribute('viewBox'),'0 0 180 320');
+assert.equal(portrait.querySelector('.sm-mask')!.getAttribute('height'),'320');
+assert.equal(portrait.querySelector('.sm-mask')!.getAttribute('width'),'180');
+assert.match(portrait.querySelector('.sm-paint')!.getAttribute('gradientTransform')!,/translate\(-0.25 0\)/);
+vertical.dispose();
+console.log('PASS portrait sequence geometry and stroke gradient cycling');

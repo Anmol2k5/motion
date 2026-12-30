@@ -14,7 +14,7 @@ Implemented development workflow:
 - Crop/rounded masks, gradient strokes, alpha glow, shadows and shutter sampling
 - Safe staged parameter transactions with per-clip results and explicit cancellation
 - 105 original presets with hover previews, adjustable thumbnail size, search and favorites
-- Manage view with sample playback, A/B dragging, live sequence snapshots, selective paste and matching clips
+- Manage view with sequence-sized sample playback, paired parameter edits, selective paste and matching clips
 - Organize view for collections, capture and import/export
 - Canonical-value validation, explicit legacy preset migration and storage recovery
 - Diagnostics, deterministic contract generation and reproducible panel packaging

@@ -55,7 +55,7 @@ if(document.querySelector('.sm-live,.sm-state-btn,.sm-canvas-tools,.sm-editor-qu
 const beforePreview=commits;
 const play=transport.querySelector('button'), loop=transport.querySelectorAll('button')[1];
 loop.click();play.click();await wait(100);
-if(loop.getAttribute('aria-pressed')!=='true'||play.textContent!=='Pause')throw Error('Playback unavailable');
+if(loop.getAttribute('aria-pressed')!=='true'||play.getAttribute('aria-label')!=='Pause')throw Error('Playback unavailable');
 play.click();
 const seek=transport.querySelector('input');
 seek.value='1000';seek.dispatchEvent(new Event('input'));

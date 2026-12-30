@@ -13,7 +13,7 @@
 | 6:55–7:15 | Browse Picture in Picture and apply to the selected clip | 16 original PIP presets. At 7:03 the reference is scrolled near the bottom. StateMotion opens the folder at the top. The demo's left/right third presets and exact names are not in this set. |
 | 7:15–7:40 | Manage preview, copy settings, inspect paired crop values | Preview and transfer tools share a top row. Parameter rows have reset, A to B, swap and B to A buttons. |
 | 7:40–8:20 | Change clips and paste settings | Selection and paste use the existing host adapter. No real timeline or activation was exercised here. |
-| 8:20–9:03 | Change preview size, find matching clips and update a batch | Width slider, Batch update and parameter sections. The reference shows a draggable divider. Here the slider adjusts preview width. |
+| 8:20–9:03 | Change preview size, find matching clips and update a batch | Drag the divider vertically, use Up and Down, or double-click to reset. Batch Update displays the match count. |
 
 ## Reproduction
 
@@ -32,3 +32,13 @@ The browser fixture dispatches changes to 73 fields across 69 editable parameter
 In Manage, open Crop & Mask. Crop both horizontal edges by 20% and leave Symmetrical Crop unlinked. Set Content Offset X to 5%. The left and right values become 15% and 25%. The anchor moves by five percentage points in source space so the visible rectangle stays fixed. Y works the same way. Offset is derived from the crop edges, so asymmetric crops already show a value. Reset centers that axis pair within the source. The offset arrows preserve the destination crop size and refuse transfers that would reveal missing source pixels. Each copy, swap or reset uses at most one undo transaction. These controls share the existing crop and anchor fields. Include both when transferring a complete framing setup.
 
 The 16 built-in Picture in Picture cards use a 16:9 sample, including animated mask size, corner radius and border width. Try searching for "pip upper right circle" or "bottom left rounded". The two additional speaker strips are separate files under presets/thirds. Use the panel menu, Organize, Import preset for each file. They enter from outside the picture and occupy the left or right third of a matching full-frame source. They do not replace any of the 105 bundled IDs. Their import and endpoint tests are separate from the bundled RGB reference set.
+
+## Docked Manage controls
+
+At 440 px and wider the preview and transfer controls share a row. In docks at least 550 px high the parameters scroll independently. On narrow docks, the preview and transfer controls stack and all A/B routes stay available. Drag the divider vertically to resize the preview between 28% and 62% of the row. The keyboard supports Up, Down, Home, End and Enter to reset.
+
+Position uses sequence pixels when Premiere provides a valid frame size. Otherwise the panel shows percentages. Anchor Point adjusts both anchors and positions in a single transaction to preserve endpoint placement for square-pixel clips sized to the sequence. For mismatched source dimensions or non-square pixels, check placement in the Program Monitor. Changing anchors can change the path between endpoints. Edit raw A/B anchors separately for custom pivots.
+
+Equal scale axes share one Scale row by default. Click its label to reveal separate X and Y rows. Unequal values always open separately. Match the axes in each state to link them again. Clipboard text shows the source name when available, only in the running panel.
+
+The preview uses original sample artwork with the sequence aspect ratio and a synthetic sample duration. It shows transform, opacity, crop geometry, gradient cycling and illustrative styles. Native shutter integration, exact glow and shadow kernels, source footage, and host playback timing still require Premiere review. Chromium screenshots show simulated host data.

@@ -45,10 +45,13 @@ export class InspectorView {
     this.stopWatch=()=>{active=false;clearTimeout(timer);unsubscribe?.();};
   }
   private clipboard?:ParameterValues;
+  private heldLabel='Clipboard empty';
+  private separateScale=false;
   private instanceChoices=new Map<string,string>();
   private readonly copyGroups=['transform','crop','stroke','shadow'];
   private include=new Set(this.copyGroups);
   private notice='';
+  private previewWidth=43;
   private expandedSections=new Map<string,boolean>();
   private section(title:string,content:HTMLElement[],defaultOpen=false):HTMLElement{
     return accordion(title,content,this.expandedSections.get(title)??defaultOpen,open=>this.expandedSections.set(title,open));
@@ -114,6 +117,8 @@ export class InspectorView {
       config=await this.adapter.readState(detection.supported[0]);
     }catch{if(generation===this.generation)showState(container,'','Could not read selection','Editing is unavailable. Refresh the Inspector to retry.');return;}
     if(generation!==this.generation)return;
+    const size=await this.adapter.frameSize?.();
+    if(generation!==this.generation)return;
     container.classList.add('sm-editor');
     const clip=detection.supported[0],snapshot={...config.parameters};
     const refresh=el('button',{text:'Refresh','data-action':'refresh'});
@@ -122,17 +127,64 @@ export class InspectorView {
     if(compatible>1)container.append(el('small',{class:'sm-editor-scope',text:'Parameter edits affect the first clip. Reset and paste affect all '+compatible+' compatible clips.'}));
     if(detection.unsupported.length)container.append(el('p',{class:'sm-warn',text:`${detection.unsupported.length} selected video clip(s) are unavailable or incompatible; batch state actions skip them.`}));
     const tools=el('div',{class:'sm-tools'});
-    const preview=statePreview(snapshot);
+    const preview=statePreview(snapshot,undefined,size);
     const monitor=el('div',{class:'sm-monitor'},[
       el('div',{class:'sm-preview-title'},[el('strong',{text:'Preview'}),refresh]),preview.panel,
     ]);
-    this.stopPreview=preview.dispose;
     const status=new OperationStatus(container);
     status.element.textContent=this.notice?'Last Inspector operation — '+this.notice:'';
     container.append(status.element);
     const transfers=el('div',{class:'sm-transfers'});
-    const split=el('input',{class:'sm-divider',type:'range',min:'28',max:'62',value:'43','aria-label':'Preview width'});
-    split.addEventListener('input',()=>{monitor.style.flexBasis=split.value+'%';});
+    const split=el('div',{class:'sm-divider',role:'separator',tabindex:'0','aria-label':'Preview size',
+      'aria-orientation':'horizontal','aria-valuemin':'28','aria-valuemax':'62',title:'Drag to resize preview. Double-click to reset.'});
+    const resize=(width:number)=>{
+      this.previewWidth=Math.max(28,Math.min(62,Math.round(width)));
+      monitor.style.flexBasis=this.previewWidth+'%';
+      split.setAttribute('aria-valuenow',String(this.previewWidth));
+    };
+    resize(this.previewWidth);
+    split.addEventListener('dblclick',()=>resize(43));
+    split.addEventListener('keydown',e=>{
+      const keys:Record<string,number>={ArrowUp:this.previewWidth-2,ArrowDown:this.previewWidth+2,Home:28,End:62,Enter:43};
+      if(Object.hasOwnProperty.call(keys,e.key)){e.preventDefault();resize(keys[e.key]);}
+    });
+    let drag:{id:number;y:number;base:number;scale:number}|undefined;
+    split.addEventListener('pointerdown',e=>{
+      if(e.button!==0||drag||!split.setPointerCapture)return;
+      const h=preview.panel.querySelector('.sm-stage')?.getBoundingClientRect().height;
+      if(!h)return;
+      drag={id:e.pointerId,y:e.clientY,base:this.previewWidth,scale:this.previewWidth/h};
+      split.setPointerCapture?.(e.pointerId);
+    });
+    split.addEventListener('pointermove',e=>{
+      if(drag&&drag.id===e.pointerId)resize(drag.base+(e.clientY-drag.y)*drag.scale);
+    });
+    for(const event of ['pointerup','pointercancel','lostpointercapture'] as const)
+      split.addEventListener(event,e=>{
+        if(!drag||drag.id!==e.pointerId)return;
+        if(event==='pointercancel')resize(drag.base);
+        drag=undefined;
+      });
+    // Some UXP hosts expose mouse events without pointer capture.
+    let endDrag=()=>{};
+    split.addEventListener('mousedown',e=>{
+      if(drag||e.button!==0)return;
+      const h=preview.panel.querySelector('.sm-stage')?.getBoundingClientRect().height;
+      if(!h)return;
+      endDrag();
+      const startY=e.clientY,base=this.previewWidth;
+      const move=(event:MouseEvent)=>resize(base+(event.clientY-startY)*base/h);
+      const end=()=>{
+        document.removeEventListener('mousemove',move);
+        document.removeEventListener('mouseup',end);
+        globalThis.removeEventListener?.('blur',end);
+      };
+      document.addEventListener('mousemove',move);
+      document.addEventListener('mouseup',end);
+      globalThis.addEventListener?.('blur',end);
+      endDrag=end;
+    });
+    this.stopPreview=()=>{endDrag();preview.dispose();};
     const bench=el('div',{class:'sm-workbench'},[el('div',{class:'sm-top-deck'},[monitor,transfers]),split,tools]);
     container.append(bench);
     const reportResult=(report:ApplyReport)=>{
@@ -154,10 +206,14 @@ export class InspectorView {
       const button=el('button',{text,'data-action':id});
       button.addEventListener('click',()=>status.run(async()=>{if(generation!==this.generation)throw Error('View changed');await run();}));parent.append(button);return button;
     };
-    const held=el('small',{text:this.clipboard?'Settings held':'Clipboard empty'});
+    const held=el('small',{class:'sm-held',text:this.heldLabel,title:this.heldLabel});
     createButton(copyPanel,'Copy','copy',async()=>{
       const current=await this.adapter.readState(clip);
-      this.clipboard={...current.parameters};held.textContent='Settings held';
+      const name=await this.adapter.clipName?.(clip);
+      if(generation!==this.generation)return;
+      this.clipboard={...current.parameters};
+      this.heldLabel=name?'Held · '+name:'Settings held';
+      held.textContent=this.heldLabel;held.title=this.heldLabel;
       status.element.textContent='Copied first clip settings.';
     });
     copyPanel.append(held);
@@ -185,14 +241,10 @@ export class InspectorView {
       matches=[];baseline={...snapshot};
       matches=await this.adapter.findMatches(clip,baseline);
       count.textContent=matches.length+' other matching clips';
+      update.textContent='Update matching ('+matches.length+')';
       status.element.textContent=count.textContent;
     });
-    createButton(batch,'Select in timeline','select-matches',async()=>{
-      if(!matches.length){status.element.textContent='Find matches first.';return;}
-      await this.adapter.selectMatches(clip,matches,baseline);
-      status.element.textContent='Source and matches selected.';
-    });
-    createButton(batch,'Update matching','update-matches',async()=>{
+    const update=createButton(batch,'Update matching','update-matches',async()=>{
       if(!matches.length){status.element.textContent='Find matches first.';return;}
       if(sameSettings(baseline,snapshot)){status.element.textContent='Edit the source first.';return;}
       const current=await this.adapter.readState(clip);
@@ -203,12 +255,22 @@ export class InspectorView {
       reportResult(result);
       matches=matches.filter(c=>result.failed.includes(c.clipId));
       count.textContent=matches.length+' remaining';
+      update.textContent='Update matching ('+matches.length+')';
+    });
+    createButton(batch,'Select in timeline','select-matches',async()=>{
+      if(!matches.length){status.element.textContent='Find matches first.';return;}
+      await this.adapter.selectMatches(clip,matches,baseline);
+      status.element.textContent='Source and matches selected.';
     });
     if(clip.effectId)for(const button of batch.querySelectorAll('button'))button.disabled=true;
     transferSections.push(this.section('Batch update',[batch,count]));
     let syncCurve=()=>{};
+    let syncAnchor=()=>{};
     const refreshFields=new Map<string,()=>void>();
     const offsetRefreshers:Array<()=>void>=[];
+    const equalScale=()=>['a','b'].every(side=>
+      (snapshot['transform.scaleX.'+side]??1)===(snapshot['transform.scaleY.'+side]??1));
+    let linked=!this.separateScale&&equalScale();
     const symmetry=new Set<string>();
     const opposite:Record<string,string>={left:'right',right:'left',top:'bottom',bottom:'top'};
 
@@ -218,11 +280,12 @@ export class InspectorView {
        // Link opposing edges in a single undoable host transaction.
        for(const [id,value] of Object.entries(values)){
          const [group,edge,side]=id.split('.');
+         if(linked&&group==='transform'&&edge==='scaleX')values['transform.scaleY.'+side]=value;
          if(group==='crop'&&opposite[edge]&&symmetry.has(side))values['crop.'+opposite[edge]+'.'+side]=value;
        }
        await this.adapter.writeParameters(clip,values,{...snapshot});
        if(generation!==this.generation)return;
-       Object.assign(snapshot,values);preview.refresh();syncCurve();
+       Object.assign(snapshot,values);preview.refresh();syncCurve();syncAnchor();
        this.notice='';status.element.textContent='';
        this.options.onOperation?.({applied:[clip.clipId],failed:[],skipped:[],reasons:{}});
        for(const id of Object.keys(values))refreshFields.get(id)?.();
@@ -230,23 +293,30 @@ export class InspectorView {
       }
       catch(error){restore();this.options.onOperation?.({applied:[],failed:[clip.clipId],skipped:[],reasons:{[clip.clipId]:'Parameter write failed'}});throw error;}
     });
+    let scaleButton:HTMLButtonElement|undefined;
     const field=(binding:ParameterBinding):HTMLElement=>{
       const id=binding.logicalId,value=()=>snapshot[id]??canonicalDefault(id)!;
       const label=binding.wireName.replace(/^SM /,'');
       const caption=id==='transition.easing'?'Easing Type':label.replace(/ [AB]$/,'').replace(/^Crop /,'');
-      const wrap=el('label',{class:'sm-control-row'},[el('span',{class:'sm-control-label',text:caption})]);
+      const toggle=id==='transform.scaleX.a'?scaleButton:undefined;
+      const wrap=toggle
+        ?el('div',{class:'sm-control-row'},[el('span',{class:'sm-control-label'},[toggle])])
+        :el('label',{class:'sm-control-row'},[el('span',{class:'sm-control-label',text:caption})]);
       const common={'data-param':id,'aria-label':label};
       if(binding.nativeType==='POINT'){
         const fields:Record<string,HTMLInputElement>={};
         const point=()=>typeof value()==='string'?{x:.5,y:.5}:value() as {x:number;y:number};
+        const pixels=size&&id.startsWith('transform.position.');
+        const factor=(axis:'x'|'y')=>pixels?size![axis==='x'?'width':'height']:100;
+        const unit=pixels?'px':'%';
         for(const axis of ['x','y'] as const){
-          const input=el('input',{...common,'data-axis':axis,type:'number',step:'any',class:'sm-input',value:displayNumber(point()[axis]*100),'aria-label':label+' '+axis+' (%)'});
+          const input=el('input',{...common,'data-axis':axis,type:'number',step:'any',class:'sm-input',value:displayNumber(point()[axis]*factor(axis)),'aria-label':label+' '+axis+' ('+unit+')'});
           fields[axis]=input;
-          input.addEventListener('change',()=>{const number=Number(input.value);if(!input.value.trim()||!Number.isFinite(number)){input.value=displayNumber(point()[axis]*100);return;}
-            return write({[id]:{...point(),[axis]:number/100}},()=>{input.value=displayNumber(point()[axis]*100);});});wrap.append(input);
+          input.addEventListener('change',()=>{const number=Number(input.value);if(!input.value.trim()||!Number.isFinite(number)){input.value=displayNumber(point()[axis]*factor(axis));return;}
+            return write({[id]:{...point(),[axis]:number/factor(axis)}},()=>{input.value=displayNumber(point()[axis]*factor(axis));});});wrap.append(input);
         }
-        refreshFields.set(id,()=>{for(const axis of ['x','y'] as const)fields[axis].value=displayNumber(point()[axis]*100);});
-        wrap.append(el('span',{text:'%'}));return wrap;
+        refreshFields.set(id,()=>{for(const axis of ['x','y'] as const)fields[axis].value=displayNumber(point()[axis]*factor(axis));});
+        wrap.append(el('span',{text:unit}));return wrap;
       }
       if(binding.nativeType==='POPUP'){
         const select=el('select',{...common,class:'sm-select'});
@@ -294,6 +364,7 @@ export class InspectorView {
       const id=binding.logicalId;
       const input=field(binding);
       const line=el('div',{class:'sm-field'},[input]);
+      if(id.startsWith('transform.scaleY.'))line.classList.add('sm-scale-y');
       const value=canonicalDefault(id);
       if(value!==undefined){
         const reset=el('button',{class:'sm-field-reset',type:'button',text:'↺','aria-label':'Reset '+binding.wireName,'data-default':id});
@@ -373,6 +444,64 @@ export class InspectorView {
       }
       if(bindings.some(b=>b.logicalId.endsWith('.a'))){
         const pair=el('div',{class:'sm-pair'});
+        if(prefix==='transform.'){
+          const link=el('button',{class:'sm-link-scale',type:'button','aria-label':'Uniform Scale'});
+          const showScale=()=>{
+            pair.setAttribute('data-uniform',String(linked));
+            link.setAttribute('aria-pressed',String(linked));
+            link.title=linked?'Edit X and Y separately':'Link equal X and Y values';
+            link.textContent=linked?'Scale ▸':'Scale X ▾';
+          };
+          link.addEventListener('click',()=>{
+            if(!linked&&!equalScale()){
+              status.element.textContent='Match X and Y in each state before linking scale.';
+              return;
+            }
+            linked=!linked;this.separateScale=!linked;showScale();
+          });
+          showScale();
+          const menu=el('select',{class:'sm-select','aria-label':'Anchor Point'});
+          const custom=el('option',{value:'custom',text:'Custom'});custom.disabled=true;menu.append(custom);
+          const names=['Top Left','Top','Top Right','Left','Center','Right','Bottom Left','Bottom','Bottom Right'];
+          const points=names.map((text,i)=>{
+            menu.append(el('option',{text,value:String(i)}));
+            return {x:i%3/2,y:Math.floor(i/3)/2};
+          });
+          const point=(id:string)=>{
+            const value=snapshot[id];
+            return typeof value==='object'?value:{x:.5,y:.5};
+          };
+          syncAnchor=()=>{
+            const index=points.findIndex(p=>['a','b'].every(side=>{
+              const anchor=point('transform.anchor.'+side);
+              return Math.abs(anchor.x-p.x)<1e-6&&Math.abs(anchor.y-p.y)<1e-6;
+            }));
+            menu.value=index<0?'custom':String(index);
+          };
+          const setPivot=async(index:number)=>{
+            const next=points[index];
+            if(!next)return syncAnchor();
+            const patch:ParameterValues={};
+            const aspect=size?size.width/size.height:16/9;
+            for(const side of ['a','b']){
+              const id=(key:string)=>'transform.'+key+'.'+side;
+              const value=(key:string)=>Number(snapshot[id(key)]??canonicalDefault(id(key)));
+              const anchor=point(id('anchor')),position=point(id('position'));
+              const dx=(next.x-anchor.x)*value('scaleX'),dy=(next.y-anchor.y)*value('scaleY');
+              const angle=value('rotation'),c=Math.cos(angle),s=Math.sin(angle);
+              patch[id('anchor')]={...next};
+              patch[id('position')]={x:position.x+c*dx-s*dy/aspect,y:position.y+s*dx*aspect+c*dy};
+            }
+            await write(patch,syncAnchor);
+          };
+          menu.addEventListener('change',()=>setPivot(Number(menu.value)));
+          const reset=el('button',{type:'button',text:'↺',class:'sm-field-reset','aria-label':'Reset Anchor Point'});
+          reset.addEventListener('click',()=>setPivot(4));
+          controls.push(el('div',{class:'sm-field sm-pivot-menu'},[el('label',{class:'sm-control-row'},[
+            el('span',{class:'sm-control-label',text:'Anchor Point'}),menu]),reset]));
+          syncAnchor();
+          scaleButton=link;
+        }
         if(prefix==='crop.'){
           const flags=el('div',{class:'sm-compact'},[el('span',{text:'Symmetrical Crop'})]);
           for(const state of ['a','b']){
@@ -461,6 +590,7 @@ export class InspectorView {
         for(const a of rows){
           const left=a.logicalId,right=left.slice(0,-1)+'b';
           const group=el('div',{class:'sm-row-buttons'});
+          if(left==='transform.scaleY.a')group.classList.add('sm-scale-y');
           if(bindings.some(b=>b.logicalId===right)){
             for(const [icon,direction] of [['→','Copy A to B'],['⇄','Swap A and B'],['←','Copy B to A']]){
               const name=direction+' · '+a.wireName.replace(/^SM /,'');

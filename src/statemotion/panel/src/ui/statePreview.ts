@@ -18,17 +18,19 @@ const shortcuts='Arrow keys adjust. Alt for fine steps, Shift for larger steps.'
 
 // Each canvas gets private SVG resource IDs. Endpoint thumbnails never share a
 // clipping mask or gradient with the main stage or another Inspector instance.
-function createScene(main:boolean,label:string){
+function createScene(main:boolean,label:string,w=320,h=180){
+ const artScale=Math.min(w/150,h/180);
  const id='sm-scene-'+(++sceneSerial);
- const svg=svgFromString(`<svg viewBox="0 0 320 180" class="${main?'sm-stage':'sm-state-thumb'}" role="img" aria-label="${label}" ${main?'tabindex="0"':'aria-hidden="true"'}>
+ const svg=svgFromString(`<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" class="${main?'sm-stage':'sm-state-thumb'}" role="img" aria-label="${label}" ${main?'tabindex="0"':'aria-hidden="true"'}>
   <defs><linearGradient id="${id}-sky" x2="0" y2="1"><stop stop-color="#481080"/><stop offset="1" stop-color="#c448cf"/></linearGradient>
   <linearGradient class="sm-paint" id="${id}-paint"><stop class="sm-from" offset="0"/><stop class="sm-to" offset="1"/></linearGradient>
   <clipPath id="${id}-mask"><rect class="sm-mask"/></clipPath></defs>
   <g class="sm-subject"><g clip-path="url(#${id}-mask)">
-   <rect width="320" height="180" fill="url(#${id}-sky)"/>
+   <rect width="${w}" height="${h}" fill="url(#${id}-sky)"/>
+   <g transform="translate(${w/2} ${h}) scale(${artScale}) translate(-160 -180)">
    <circle cx="160" cy="67" r="33" fill="#fff7ff"/>
    <path d="M99 180V164a61 61 0 0 1 122 0V180Z" fill="#fff7ff"/>
-  </g><rect class="sm-border" fill="none"/></g>
+  </g></g><rect class="sm-border" fill="none"/></g>
   ${main?`<g class="sm-guides" pointer-events="none" visibility="hidden">
    <line class="sm-endpoint-path" stroke="#cecad9" stroke-width="1.2" stroke-dasharray="4 3" opacity=".8"/>
    <circle class="sm-guide-a" r="6" fill="#6847bf" stroke="#eee7ff" stroke-width="1.5"/>
@@ -45,11 +47,15 @@ function createScene(main:boolean,label:string){
  return {svg,subject:svg.querySelector('.sm-subject')!,border:svg.querySelector('.sm-border')!,mask:svg.querySelector('.sm-mask')!,paint:svg.querySelector('.sm-paint')!,from:svg.querySelector('.sm-from')!,to:svg.querySelector('.sm-to')!,paintId:id+'-paint'};
 }
 
-export function statePreview(values:ParameterValues,commit?:(patch:ParameterValues)=>Promise<void>){
- const scene=createScene(true,'Illustrative motion editing canvas'),svg=scene.svg;
+export function statePreview(values:ParameterValues,commit?:(patch:ParameterValues)=>Promise<void>,size?:{width:number;height:number}){
+ const unit=!commit&&size?320/Math.max(size.width,size.height):1/6;
+ const w=!commit&&size?size.width*unit:320,h=!commit&&size?size.height*unit:180;
+ const scene=createScene(true,'Illustrative motion editing canvas',w,h),svg=scene.svg;
  const endpointScenes=commit?[createScene(false,'Illustrative State A'),createScene(false,'Illustrative State B')]:[];
  const slider=el('input',{type:'range',min:'0',max:'1000',value:'0','aria-label':'Preview time'});
- const play=el('button',{text:'Play',type:'button'}),loop=el('button',{text:'Loop',type:'button','aria-pressed':'false'});
+ const play=el('button',{text:commit?'Play':'▸',type:'button'}),loop=el('button',{text:commit?'Loop':'↻',type:'button','aria-pressed':'false'});
+ play.setAttribute('aria-label','Play');loop.setAttribute('aria-label','Loop');
+ play.title='Play';loop.title='Loop';
  const time=el('small',{class:'sm-preview-time',text:'0.00 s'});
  const transport=el('div',{class:'sm-playback-transport'},[play,loop,slider,time]);
  const readouts=[el('small',{class:'sm-endpoint-readout'}),el('small',{class:'sm-endpoint-readout'})];
@@ -65,6 +71,10 @@ export function statePreview(values:ParameterValues,commit?:(patch:ParameterValu
  const guidesButton=el('button',{class:'sm-guide-toggle',type:'button',text:'Guides','aria-label':'Show endpoint guides','aria-pressed':'true'});
  const status=el('small',{class:'sm-canvas-status',text:'Select State A or B to edit.'});
  const stage=el('div',{class:'sm-stage-wrap'},[svg]);
+ if(!commit&&size){
+  svg.style.aspectRatio=w+' / '+h;
+  svg.setAttribute('aria-label','Motion preview '+size.width+' × '+size.height);
+ }
  const panel=el('div',{class:'sm-sample'},commit
   ?[header,el('small',{text:'Illustrative artwork - not actual clip pixels'}),stage,buttons,toolRow,status]
   :[stage,buttons]);
@@ -84,13 +94,13 @@ export function statePreview(values:ParameterValues,commit?:(patch:ParameterValu
  function drawScene(target:ReturnType<typeof createScene>,t:number){
   const mix=(a:number,b:number)=>a+(b-a)*t;
   const scalar=(key:string)=>mix(Number(read(key+'.a')),Number(read(key+'.b')));
-  const coord=(key:string,axis:'x'|'y')=>mix(point(key+'.a')[axis],point(key+'.b')[axis])*(axis==='x'?320:180);
+  const coord=(key:string,axis:'x'|'y')=>mix(point(key+'.a')[axis],point(key+'.b')[axis])*(axis==='x'?w:h);
   const transform=`translate(${coord('transform.position','x')} ${coord('transform.position','y')}) rotate(${scalar('transform.rotation')*180/Math.PI}) scale(${scalar('transform.scaleX')} ${scalar('transform.scaleY')}) translate(${-coord('transform.anchor','x')} ${-coord('transform.anchor','y')})`;
   target.subject.setAttribute('transform',transform);
   target.subject.setAttribute('opacity',String(clamp(scalar('transform.opacity'))));
-  const x=320*clamp(scalar('crop.left')),y=180*clamp(scalar('crop.top'));
-  const width=Math.max(0,320*(1-clamp(scalar('crop.right')))-x);
-  const height=Math.max(0,180*(1-clamp(scalar('crop.bottom')))-y);
+  const x=w*clamp(scalar('crop.left')),y=h*clamp(scalar('crop.top'));
+  const width=Math.max(0,w*(1-clamp(scalar('crop.right')))-x);
+  const height=Math.max(0,h*(1-clamp(scalar('crop.bottom')))-y);
   const rx=clamp(scalar('crop.cornerRadius'))*Math.min(width,height)/2;
   for(const rect of [target.mask,target.border])setAttrs(rect,{x,y,width,height,rx});
   const enabled=(key:string)=>read(key+(t<.5?'.a':'.b'))===true;
@@ -100,13 +110,15 @@ export function statePreview(values:ParameterValues,commit?:(patch:ParameterValu
   };
   target.from.setAttribute('stop-color',color('stroke.color1'));
   target.to.setAttribute('stop-color',color('stroke.color2'));
-  target.paint.setAttribute('gradientTransform',`rotate(${scalar('stroke.gradientAngle')*180/Math.PI} .5 .5)`);
+  const phase=Number(read('stroke.gradientCycleSpeed'))*fraction*durationSeconds();
+  target.paint.setAttribute('spreadMethod',phase?'repeat':'pad');
+  target.paint.setAttribute('gradientTransform',`rotate(${scalar('stroke.gradientAngle')*180/Math.PI} .5 .5) translate(${-(phase%1)} 0)`);
   target.border.setAttribute('stroke','url(#'+target.paintId+')');
-  target.border.setAttribute('stroke-width',String(enabled('stroke.enabled')?Math.max(0,scalar('stroke.width')/3):0));
-  const angle=scalar('shadow.angle'),distance=scalar('shadow.distance')/6;
+  target.border.setAttribute('stroke-width',String(enabled('stroke.enabled')?Math.max(0,scalar('stroke.width')*2*unit):0));
+  const angle=scalar('shadow.angle'),distance=scalar('shadow.distance')*unit;
   const effects=[];
-  if(enabled('glow.enabled'))effects.push(`drop-shadow(0 0 ${Math.max(0,scalar('glow.radius')/6)}px rgba(255,255,255,${clamp(scalar('glow.amount'))}))`);
-  if(scalar('shadow.opacity')>0)effects.push(`drop-shadow(${distance*Math.cos(angle)}px ${distance*Math.sin(angle)}px ${Math.max(0,scalar('shadow.softness')/6)}px rgba(0,0,0,${clamp(scalar('shadow.opacity'))}))`);
+  if(enabled('glow.enabled'))effects.push(`drop-shadow(0 0 ${Math.max(0,scalar('glow.radius')*unit)}px rgba(255,255,255,${clamp(scalar('glow.amount'))}))`);
+  if(scalar('shadow.opacity')>0)effects.push(`drop-shadow(${distance*Math.cos(angle)}px ${distance*Math.sin(angle)}px ${Math.max(0,scalar('shadow.softness')*unit)}px rgba(0,0,0,${clamp(scalar('shadow.opacity'))}))`);
   target.subject.setAttribute('style','filter:'+(effects.join(' ')||'none'));
   return {transform,x,y,width,height,rx,pivotX:coord('transform.position','x'),pivotY:coord('transform.position','y')};
  }
@@ -164,7 +176,7 @@ export function statePreview(values:ParameterValues,commit?:(patch:ParameterValu
   states.forEach((b,i)=>b.setAttribute('aria-pressed',String(side===i)));
   if(commit&&updateEndpoints)drawEndpoints();
  }
- function pause(){clearTimeout(timer);timer=undefined;play.textContent='Play';}
+ function pause(){clearTimeout(timer);timer=undefined;play.textContent=commit?'Play':'▸';play.setAttribute('aria-label','Play');play.title='Play';}
  states.forEach((button,index)=>button.addEventListener('click',()=>{
   if(!canInteract())return;
   cancelGesture();pause();side=index===0?0:1;fraction=side;draw(false);
@@ -189,7 +201,7 @@ export function statePreview(values:ParameterValues,commit?:(patch:ParameterValu
   cancelGesture();side=undefined;
   const duration=1000*durationSeconds();
   const start=Date.now()-(fraction===1?0:fraction*duration);
-  play.textContent='Pause';
+  play.textContent=commit?'Pause':'Ⅱ';play.setAttribute('aria-label','Pause');play.title='Pause';
   const tick=()=>{
    if(disposed||panel.isConnected===false||panel.style.display==='none'){pause();return;}
    const elapsed=(Date.now()-start)/duration;

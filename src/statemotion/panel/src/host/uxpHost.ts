@@ -63,6 +63,17 @@ export class UxpHostBridge implements HostBridge {
     return ()=>{active=false;for(const event of bound)try{EventManager.removeGlobalEventListener(event,handler);}catch{/* inactive handler remains inert */}};
   }
 
+  async clipName(clip:ClipRef):Promise<string|undefined>{
+    const name=await this.resolveClip(clip)?.getName?.();
+    return typeof name==='string'?name:undefined;
+  }
+
+  async frameSize(){
+    const sequence=await (await this.ppro.Project.getActiveProject())?.getActiveSequence();
+    const size=await sequence?.getFrameSize?.();
+    return size?{width:size.width,height:size.height}:undefined;
+  }
+
   async getSelection(): Promise<ClipRef[]> {
     const project = await this.ppro.Project.getActiveProject();
     const sequence = await project?.getActiveSequence();

@@ -243,6 +243,8 @@ try {
   const inputs=()=>[...panel().querySelectorAll('[data-param]')];
   const value=f=>f.type==='checkbox'?f.checked:f.value;
   const id=f=>f.dataset.param+(f.dataset.axis||'');
+  const uniform=panel().querySelector('[aria-label="Uniform Scale"]');
+  if(uniform.getAttribute('aria-pressed')==='true')uniform.click();
   const fields=inputs(), keys=new Set(fields.map(f=>f.dataset.param));
   check(keys.size===69,'Expected 69 editable parameters, got '+keys.size);
   const expected={},start=qa.stats.commits;
@@ -314,6 +316,70 @@ try {
    await wait(100);return true;
  `);
  await shot('easing-660.png');
+ await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:604,deviceScaleFactor:1,mobile:false},sessionId);
+ await evaluate("await wait(80);return true");
+ await shot('walkthrough-manage.png');
+ const grip=await evaluate(`
+   const r=document.querySelector('.sm-divider').getBoundingClientRect();
+   return {x:r.left+r.width/2,y:r.top+r.height/2,commits:qa.stats.commits};
+ `);
+ for(const [type,dy,buttons] of [['mousePressed',0,1],['mouseMoved',-24,1],['mouseReleased',-24,0]]){
+   await cmd('Input.dispatchMouseEvent',{type,x:grip.x,y:grip.y+dy,buttons,button:'left',clickCount:1},sessionId);
+ }
+ evidence.checks.push(await evaluate(`
+   const bar=document.querySelector('.sm-divider');
+   check(Number(bar.getAttribute('aria-valuenow'))<43,'Pointer drag had no effect');
+   bar.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+   check(qa.stats.commits===${grip.commits},'Drag wrote to host');
+   return {name:'Pointer drag and keyboard reset',pass:true};
+ `));
+ evidence.checks.push(await evaluate(`
+   const split=document.querySelector('.sm-divider'),monitor=document.querySelector('.sm-monitor');
+   const start=monitor.getBoundingClientRect().width,before=qa.stats.commits;
+   split.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp'}));
+   check(monitor.getBoundingClientRect().width<start,'Divider did not resize');
+   split.dispatchEvent(new MouseEvent('dblclick'));
+   check(monitor.getBoundingClientRect().width===start&&qa.stats.commits===before,'Preview reset wrote parameters');
+   const easing=[...document.querySelectorAll('.sm-accordion-header')].find(b=>b.textContent.includes('Easing'));
+   easing.click();
+   check(!document.querySelector('.sm-easing-grid').getBoundingClientRect().height,'Nested easing did not collapse');
+   easing.click();
+   check(document.querySelector('.sm-easing-grid').getBoundingClientRect().height,'Nested easing did not reopen');
+   const uniform=document.querySelector('[aria-label="Uniform Scale"]');
+   if(uniform.getAttribute('aria-pressed')==='false')uniform.click();
+   check(uniform.getAttribute('aria-pressed')==='true','Cannot link matching scales');
+   const menu=document.querySelector('[aria-label="Anchor Point"]');
+   const move=async v=>{menu.value=v;menu.dispatchEvent(new Event('change'));await until(()=>!menu.disabled)};
+   const x=document.querySelector('[data-param="transform.position.a"][data-axis=x]');
+   check(x.value==='960','Position missing sequence dimensions');
+   await move('0');
+   check(qa.stats.commits===before+1&&x.value==='0','Anchor must compensate position in same transaction');
+   for(const side of ['a','b']){
+     const point=qa.nativeValue('transform.anchor.'+side);
+     check(point.x===0&&point.y===0,'Incorrect pivot');
+   }
+   await move('4');check(x.value==='960','Center did not restore position');
+   return {name:'Dock divider and compensated anchor menu',pass:true};
+ `));
+ for(const width of [260,320,439,454,660]){
+   await cmd('Emulation.setDeviceMetricsOverride',{width,height:604,deviceScaleFactor:1,mobile:false},sessionId);
+   evidence.checks.push(await evaluate(`
+     const anchor=document.querySelector('[aria-label="Anchor Point"]');
+     anchor.scrollIntoView({block:'start'});await wait(70);
+     const a=document.querySelector('[data-param="transform.position.a"]'),b=document.querySelector('[data-param="transform.position.b"]');
+     const routes=[...document.querySelectorAll('[data-pair="transform.position.a"]')];
+     const rect=node=>node.getBoundingClientRect();
+     check(routes.length===3&&routes.every(node=>rect(node).width>=18&&rect(node).height>=16),'Missing transfer buttons '+innerWidth);
+     check(rect(a).left>=0&&rect(b).right<=innerWidth&&rect(a).width>20&&rect(b).width>20,'Position clipped '+innerWidth);
+     check(rect(a).right<=rect(routes[0]).left&&rect(b).left>=rect(routes[2]).right,'Controls overlap '+innerWidth);
+     if(innerWidth>=440)check(rect(document.querySelector('.sm-stage')).top>=0,'Preview scrolled away');
+     const row=a.closest('.sm-pair');
+     check(row.scrollWidth<=row.clientWidth+1,'Transform overflow '+innerWidth);
+     return {name:'Paired controls in dock',width:innerWidth,pass:true};
+   `));
+   await shot('transform-'+width+'.png');
+ }
+ await cmd('Emulation.setDeviceMetricsOverride',{width:660,height:820,deviceScaleFactor:1,mobile:false},sessionId);
  evidence.checks.push(await evaluate(`
   const crop=[...document.querySelectorAll('.sm-accordion-header')].find(h=>h.textContent.includes('Crop & Mask'));
   if(crop.getAttribute('aria-expanded')!=='true')crop.click();
